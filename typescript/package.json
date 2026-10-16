@@ -1,0 +1,39 @@
+{
+  "name": "boat-oneclaw",
+  "version": "0.1.0",
+  "description": "Give every boat.dev sandbox its own 1Claw identity, and no model keys",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-inside.mjs",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.examples.json"
+  },
+  "dependencies": {
+    "@1claw/sdk": "^0.62.0",
+    "@boatdev/sdk": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

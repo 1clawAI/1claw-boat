@@ -86,10 +86,20 @@ parent/vault or create them from the 1Claw dashboard.)
 Under 1Claw **token billing** there is no provider key at all — 1Claw calls the model on its own account — so set
 `ONECLAW_BILLING=token` and the sandboxes get no vault access.
 
+## TypeScript
+
+The same starter in TypeScript (`@boatdev/sdk`) lives in [`typescript/`](typescript/) — `OneClaw.fromEnv()`,
+`withSandbox`, and the same three examples, reading the same `.env`:
+
+```bash
+cd typescript && npm install
+npx tsx examples/01-hello.ts
+```
+
 ## Status
 
-The Python starter is complete and verified live on the boat free trial: `boat-oneclaw-setup`,
-`boat-oneclaw-verify`, the three examples above, offline tests (`pytest python/tests`, no network), and CI. A
-TypeScript SDK (`@boatdev/sdk`) port mirroring [e2b-oneclaw](https://github.com/forever8896/e2b-oneclaw) is next.
+Complete and verified live on the boat free trial, in **both languages**: `boat-oneclaw-setup`,
+`boat-oneclaw-verify`, the three examples, offline tests (Python `pytest`, TS `node --test` — no network), and CI
+across Python 3.10–3.14 and Node 20/22. Mirrors [e2b-oneclaw](https://github.com/forever8896/e2b-oneclaw).
 
 MIT.

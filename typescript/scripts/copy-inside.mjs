@@ -1,0 +1,4 @@
+// The in-sandbox helper is uploaded into each sandbox as a file, so it ships next to the compiled code.
+import { cpSync, mkdirSync } from "node:fs";
+mkdirSync("dist/inside", { recursive: true });
+cpSync("src/inside", "dist/inside", { recursive: true });
