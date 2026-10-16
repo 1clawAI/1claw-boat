@@ -23,19 +23,31 @@ sandbox runs as its *own* short-lived, scoped, revocable agent identity instead 
 ## Quickstart
 
 ```bash
-# 1. A boat API key (you said you're on the trial — this works on it)
+cp .env.example .env
+cd python && python -m pip install -e .
+
+# 1. A boat API key (works on the free trial)
 boat api-key create boat-oneclaw --preset ci      # prints the key once; put it in .env as BOAT_API_KEY
 
-# 2. 1Claw: reuse a parent agent + vault from another 1Claw starter, or create them (see "Setup" below),
-#    then fill ONECLAW_API_KEY / ONECLAW_PARENT_AGENT_ID / ONECLAW_VAULT_ID in .env
-cp .env.example .env            # and fill it in
+# 2. 1Claw: a parent agent + a vault holding your model key. Either reuse ones from another 1Claw starter
+#    (paste their IDs into .env), or create them:
+boat-oneclaw-setup                                # writes ONECLAW_PARENT_AGENT_ID / ONECLAW_VAULT_ID to .env
 
-# 3. Run the hello world
-cd python && python -m pip install -e . && python examples/01_hello.py
+# 3. Prove it, then build on it
+boat-oneclaw-verify                               # live checks: no key inside, scoped token, screening, revocation
+python examples/01_hello.py
 ```
 
-`01_hello.py` starts a sandbox, shows it holds **no** provider key (only a scoped `ONECLAW_TOKEN`), makes a model call
-through Shroud from inside it, and then revokes the identity and shows the same token flip from `200` to `401`.
+## Examples
+
+| | |
+|---|---|
+| [`examples/01_hello.py`](python/examples/01_hello.py) | One sandbox with **no** provider key (only a scoped `ONECLAW_TOKEN`), a model call through Shroud from inside it, then revocation — the same token flips `200` → `401`. |
+| [`examples/02_triage.py`](python/examples/02_triage.py) | A triage agent handed two untrusted messages; 1Claw **withholds** the one hiding a prompt injection, so the model only answers the benign one. |
+| [`examples/03_fleet.py`](python/examples/03_fleet.py) | A fleet of sandboxes, one 1Claw identity each; fire one and only its token dies (`401`) while the rest answer `200`. |
+
+> **boat free-trial limits:** a trial runs **2 concurrent sandboxes** (and 75 new sandboxes/day), so `03_fleet.py`
+> uses two; raise it after the first payment (100+ concurrent). `large`/`xlarge` machine types need a paid plan.
 
 ## How it works
 
@@ -76,8 +88,8 @@ Under 1Claw **token billing** there is no provider key at all — 1Claw calls th
 
 ## Status
 
-Python is here and runnable. A TypeScript SDK (`@boatdev/sdk`) port, a `setup` command, and more examples (an agent
-that screens an untrusted task, a parallel fleet) mirror the [e2b-oneclaw](https://github.com/forever8896/e2b-oneclaw)
-starter and are next.
+The Python starter is complete and verified live on the boat free trial: `boat-oneclaw-setup`,
+`boat-oneclaw-verify`, the three examples above, offline tests (`pytest python/tests`, no network), and CI. A
+TypeScript SDK (`@boatdev/sdk`) port mirroring [e2b-oneclaw](https://github.com/forever8896/e2b-oneclaw) is next.
 
 MIT.

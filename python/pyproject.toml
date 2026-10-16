@@ -14,6 +14,10 @@ dependencies = ["boat-sdk>=1", "oneclaw>=0.61.13", "rich>=13"]
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
 
+[project.scripts]
+boat-oneclaw-setup = "boat_oneclaw.setup_cli:main"
+boat-oneclaw-verify = "boat_oneclaw.verify:main"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/boat_oneclaw"]
 

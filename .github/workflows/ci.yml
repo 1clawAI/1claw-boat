@@ -1,0 +1,27 @@
+# Offline checks on every push and pull request: the tests use fakes for boat and 1Claw, so no secrets are needed.
+# The live checks are `boat-oneclaw-verify` and the examples, run against real accounts.
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e 'python[dev]'
+      - run: pytest -q python/tests
+      - run: ruff check python
