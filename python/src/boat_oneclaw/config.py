@@ -3,8 +3,8 @@
   BOAT_API_KEY              from `boat api-key create <name> --preset ci` (https://boat.dev)
   BOAT_API_BASE             the Boat API base URL (default https://boat.dev/api/v1)
   ONECLAW_API_KEY           a 1Claw user API key (1ck_...), or leave it out to use a `1claw login` session
-  ONECLAW_PARENT_AGENT_ID   written by `boat-oneclaw-setup`
-  ONECLAW_VAULT_ID          written by `boat-oneclaw-setup`
+  ONECLAW_PARENT_AGENT_ID   written by `boat-1claw-setup`
+  ONECLAW_VAULT_ID          written by `boat-1claw-setup`
   ONECLAW_BILLING           `token` when setup used --token-billing: 1Claw pays the model provider, no key in the vault
 
 The .env is the one named by ONECLAW_ENV_FILE (or passed as `env_file`), else the nearest .env found by walking up from
@@ -83,7 +83,7 @@ class Settings:
                 load_dotenv(found)
         boat = os.environ.get("BOAT_API_KEY")
         if not boat:
-            raise ConfigError("Set BOAT_API_KEY — run `boat api-key create boat-oneclaw --preset ci` and put the "
+            raise ConfigError("Set BOAT_API_KEY — run `boat api-key create boat-1claw --preset ci` and put the "
                               "printed key in the environment or in .env.")
         api_key = os.environ.get("ONECLAW_API_KEY") or None
         token = None if api_key else cli_session_token()
@@ -94,7 +94,7 @@ class Settings:
                 os.environ.get("ONECLAW_PARENT_AGENT_ID"), os.environ.get("ONECLAW_VAULT_ID"),
                 os.environ.get("ONECLAW_BILLING") == "token")
         if require_parent and not (s.parent_agent_id and s.vault_id):
-            raise ConfigError("Run `boat-oneclaw-setup` once: it creates the parent agent and vault and writes "
+            raise ConfigError("Run `boat-1claw-setup` once: it creates the parent agent and vault and writes "
                               "ONECLAW_PARENT_AGENT_ID and ONECLAW_VAULT_ID to .env.")
         return s
 

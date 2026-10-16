@@ -6,8 +6,8 @@
  *   BOAT_API_KEY              from `boat api-key create <name> --preset ci` (https://boat.dev)
  *   BOAT_API_BASE             the Boat API base URL (default https://boat.dev/api/v1)
  *   ONECLAW_API_KEY           a 1Claw user API key (1ck_...), or leave it out to use a `1claw login` session
- *   ONECLAW_PARENT_AGENT_ID   written by `boat-oneclaw-setup`
- *   ONECLAW_VAULT_ID          written by `boat-oneclaw-setup`
+ *   ONECLAW_PARENT_AGENT_ID   written by `boat-1claw-setup`
+ *   ONECLAW_VAULT_ID          written by `boat-1claw-setup`
  *   ONECLAW_BILLING           `token` when setup used --token-billing: 1Claw pays the model provider, no key in the vault
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -74,7 +74,7 @@ export function settingsFromEnv({ requireParent = true, envFile }: { requirePare
   if (found) loadDotenv(found);
   const boatApiKey = process.env.BOAT_API_KEY;
   if (!boatApiKey) {
-    throw new ConfigError("Set BOAT_API_KEY — run `boat api-key create boat-oneclaw --preset ci` and put the printed key in the environment or in .env.");
+    throw new ConfigError("Set BOAT_API_KEY — run `boat api-key create boat-1claw --preset ci` and put the printed key in the environment or in .env.");
   }
   const oneclawApiKey = process.env.ONECLAW_API_KEY || undefined;
   const oneclawToken = oneclawApiKey ? undefined : cliSessionToken();
@@ -87,7 +87,7 @@ export function settingsFromEnv({ requireParent = true, envFile }: { requirePare
     tokenBilling: process.env.ONECLAW_BILLING === "token",
   };
   if (requireParent && !(s.parentAgentId && s.vaultId)) {
-    throw new ConfigError("Run `boat-oneclaw-setup` once (or reuse a parent agent + vault from another 1Claw starter): it writes ONECLAW_PARENT_AGENT_ID and ONECLAW_VAULT_ID to .env.");
+    throw new ConfigError("Run `boat-1claw-setup` once (or reuse a parent agent + vault from another 1Claw starter): it writes ONECLAW_PARENT_AGENT_ID and ONECLAW_VAULT_ID to .env.");
   }
   return s;
 }

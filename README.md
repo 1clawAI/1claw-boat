@@ -1,4 +1,4 @@
-# boat-oneclaw
+# boat-1claw
 
 **Give every [boat.dev](https://boat.dev) sandbox its own [1Claw](https://1claw.co) identity, and no model keys.**
 
@@ -27,14 +27,14 @@ cp .env.example .env
 cd python && python -m pip install -e .
 
 # 1. A boat API key (works on the free trial)
-boat api-key create boat-oneclaw --preset ci      # prints the key once; put it in .env as BOAT_API_KEY
+boat api-key create boat-1claw --preset ci      # prints the key once; put it in .env as BOAT_API_KEY
 
 # 2. 1Claw: a parent agent + a vault holding your model key. Either reuse ones from another 1Claw starter
 #    (paste their IDs into .env), or create them:
-boat-oneclaw-setup                                # writes ONECLAW_PARENT_AGENT_ID / ONECLAW_VAULT_ID to .env
+boat-1claw-setup                                # writes ONECLAW_PARENT_AGENT_ID / ONECLAW_VAULT_ID to .env
 
 # 3. Prove it, then build on it
-boat-oneclaw-verify                               # live checks: no key inside, scoped token, screening, revocation
+boat-1claw-verify                               # live checks: no key inside, scoped token, screening, revocation
 python examples/01_hello.py
 ```
 
@@ -80,7 +80,7 @@ The pieces:
 
 Any 1Claw parent agent with a vault that holds your model provider's key works — if you already set one up for another
 1Claw starter, reuse those IDs. The `providers/**` secret is what Shroud reads to call the model; the sandboxes never
-see it. (A `boat-oneclaw-setup` command that creates these for you is on the roadmap; for now reuse an existing
+see it. (A `boat-1claw-setup` command that creates these for you is on the roadmap; for now reuse an existing
 parent/vault or create them from the 1Claw dashboard.)
 
 Under 1Claw **token billing** there is no provider key at all — 1Claw calls the model on its own account — so set
@@ -98,8 +98,8 @@ npx tsx examples/01-hello.ts
 
 ## Status
 
-Complete and verified live on the boat free trial, in **both languages**: `boat-oneclaw-setup`,
-`boat-oneclaw-verify`, the three examples, offline tests (Python `pytest`, TS `node --test` — no network), and CI
-across Python 3.10–3.14 and Node 20/22. Mirrors [e2b-oneclaw](https://github.com/forever8896/e2b-oneclaw).
+Complete and verified live on the boat free trial, in **both languages**: `boat-1claw-setup`,
+`boat-1claw-verify`, the three examples, offline tests (Python `pytest`, TS `node --test` — no network), and CI
+across Python 3.10–3.14 and Node 20/22. Mirrors [e2b-1claw](https://github.com/1clawAI/e2b-1claw).
 
 MIT.

@@ -1,9 +1,9 @@
-# boat-oneclaw (TypeScript)
+# boat-1claw (TypeScript)
 
 Give every [boat.dev](https://boat.dev) sandbox its own [1Claw](https://1claw.co) identity, and no model keys.
 
 ```ts
-import { OneClaw } from "boat-oneclaw";
+import { OneClaw } from "boat-1claw";
 
 const oc = OneClaw.fromEnv();
 await oc.withSandbox(async (sbx) => {

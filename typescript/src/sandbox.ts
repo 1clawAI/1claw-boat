@@ -1,7 +1,7 @@
 /**
  * boat.dev sandboxes that hold no model keys: each gets its own short-lived, scoped 1Claw identity.
  *
- *   import { OneClaw } from "boat-oneclaw";
+ *   import { OneClaw } from "boat-1claw";
  *   const oc = OneClaw.fromEnv();
  *   await oc.withSandbox(async (sbx) => {
  *     const r = await sbx.run("python3 -c 'import oneclaw_sandbox as oc; print(oc.chat(\"hi\"))'");

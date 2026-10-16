@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from boat_oneclaw import config, identity, sandbox
+from boat_oneclaw import config, identity
 from boat_oneclaw.identity import OneClawError, SandboxIdentity, create_identity
 from boat_oneclaw.sandbox import HELPER, OneClaw
 
@@ -42,7 +42,7 @@ def test_from_env_needs_parent_and_vault(tmp_path, monkeypatch):
     monkeypatch.setenv("ONECLAW_API_KEY", "1ck_test")
     for k in ("ONECLAW_PARENT_AGENT_ID", "ONECLAW_VAULT_ID", "ONECLAW_ENV_FILE"):
         monkeypatch.delenv(k, raising=False)
-    with pytest.raises(config.ConfigError, match="boat-oneclaw-setup"):
+    with pytest.raises(config.ConfigError, match="boat-1claw-setup"):
         config.Settings.from_env()
 
 
@@ -168,10 +168,12 @@ def test_stop_revokes_and_stops(monkeypatch):
 
 
 def test_brand_banner_renders():
+    from io import StringIO
+
     from rich.console import Console
 
     from boat_oneclaw import brand
-    con = Console(file=open("/dev/null", "w"), width=80)
+    con = Console(file=StringIO(), width=80)
     con.print(brand.banner("test", 80))  # must not raise
     assert "for boat" in str(brand.tagline())
 

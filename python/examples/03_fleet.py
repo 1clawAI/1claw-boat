@@ -79,7 +79,7 @@ def main():
             con.print(f"  [dim]fired[/] {fired.oneclaw.name}: token now answers [bold red]{status_from_outside(fired.oneclaw.token)}[/] [dim](revoked)[/]")
             con.print(f"  [dim]still employed[/] {kept.oneclaw.name}: token answers [green]{status_from_outside(kept.oneclaw.token)}[/]")
     finally:
-        for sbx in list(crew):
+        for sbx in crew:
             oc.stop(sbx)
 
 

@@ -1,4 +1,4 @@
-# boat-oneclaw (Python)
+# boat-1claw (Python)
 
 Give every [boat.dev](https://boat.dev) sandbox its own [1Claw](https://1claw.co) identity, and no model keys.
 
