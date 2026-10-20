@@ -74,14 +74,27 @@ export async function createIdentity(client: OneclawHttp, parentAgentId: string,
     identity.token = await mintToken(identity.agentId, identity.apiKey);
     identity.expiresAt = jwtExp(identity.token);
   } catch (e) {
-    await revokeIdentity(client, identity);
+    await revokeIdentity(client, identity).catch((cleanup: Error) => {
+      console.warn(`rolling back the child agent ${identity.name} also failed:`, cleanup.message);
+    });
     throw e;
   }
   return identity;
 }
 
-/** Delete the child agent (its token stops working at once) and the vault policies made for it. */
+/**
+ * Delete the child agent (its token stops working at once) and the vault policies made for it.
+ *
+ * The SDK reports failures in the response rather than throwing, so check each one: a delete that silently failed
+ * would leave the sandbox's token live until it expires. Already gone (404) counts as done. Every step is tried; the
+ * failures are thrown together after.
+ */
 export async function revokeIdentity(client: OneclawHttp, identity: SandboxIdentity): Promise<void> {
-  await client.http.request("DELETE", `/v1/agents/${identity.agentId}`);
-  for (const id of identity.policyIds) await client.http.request("DELETE", `/v1/vaults/${identity.vaultId}/policies/${id}`);
+  const paths = [`/v1/agents/${identity.agentId}`, ...identity.policyIds.map((id) => `/v1/vaults/${identity.vaultId}/policies/${id}`)];
+  const failures: string[] = [];
+  for (const path of paths) {
+    const r = await client.http.request("DELETE", path);
+    if (r.error && r.meta?.status !== 404) failures.push(`could not delete ${path} (${r.meta?.status ?? "?"}): ${r.error.message}`);
+  }
+  if (failures.length) throw new OneClawError(`1Claw ${failures.join("; ")}`);
 }

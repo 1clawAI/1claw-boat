@@ -89,15 +89,28 @@ def create_identity(client, parent_agent_id: str, vault_id: str, *, name: str | 
             identity.policy_ids.append(pol.get("id") or (pol.get("policy") or {}).get("id"))
         identity.token = mint_token(agent_id, api_key)
         identity.expires_at = _token_exp(identity.token)
-    except Exception:
-        revoke_identity(client, identity)
+    except Exception as e:
+        try:
+            revoke_identity(client, identity)
+        except OneClawError as cleanup:  # report the original failure, with the cleanup failure attached
+            e.add_note(f"rolling back the child agent also failed: {cleanup}") if hasattr(e, "add_note") else None
         raise
     return identity
 
 
 def revoke_identity(client, identity: SandboxIdentity) -> None:
-    """Delete the child agent (its token stops working at once) and the vault policies made for it."""
-    client.agents.delete(identity.agent_id)
-    for pid in identity.policy_ids:
-        if pid:
-            client.policies.delete(identity.vault_id, pid)
+    """Delete the child agent (its token stops working at once) and the vault policies made for it.
+
+    The SDK reports failures in the response rather than raising, so check each one: a delete that silently failed
+    would leave the sandbox's token live until it expires. Already gone (404) counts as done. Every step is tried;
+    the first failure is raised after."""
+    failures = []
+    steps = [(f"delete agent {identity.agent_id}", lambda: client.agents.delete(identity.agent_id))]
+    steps += [(f"delete policy {pid}", lambda pid=pid: client.policies.delete(identity.vault_id, pid))
+              for pid in identity.policy_ids if pid]
+    for what, step in steps:
+        resp = step()
+        if resp is not None and getattr(resp, "error", None) and getattr(resp.meta, "status", None) != 404:
+            failures.append(f"could not {what} ({resp.meta.status}): {resp.error.message}")
+    if failures:
+        raise OneClawError("1Claw " + "; ".join(failures))

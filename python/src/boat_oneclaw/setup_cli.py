@@ -102,6 +102,7 @@ def write_env(path: Path, values: dict[str, str]) -> None:
         path.write_text("\n".join(lines) + "\n")
     finally:
         os.umask(old)
+    path.chmod(0o600)  # the umask only covers a new file; an existing .env holding ONECLAW_API_KEY may be world-readable
 
 
 def main(argv=None) -> None:
