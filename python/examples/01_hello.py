@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 
 from rich.console import Console
+from rich.markup import escape
 
 from boat_oneclaw import OneClaw
 from boat_oneclaw.brand import print_banner
@@ -59,12 +60,14 @@ def main():
         for line in r.stdout.splitlines():
             if line.startswith("RESULT "):
                 result = json.loads(line[7:])
+        if not result:
+            raise SystemExit(f"the sandbox program failed (exit {r.exit_code}):\n{r.stdout}{r.stderr}")
         keys = result.get("provider_keys", [])
         con.print("  [green]✓[/] provider keys in the sandbox: "
                   + ("[green]none[/]" if not keys else f"[bold red]{', '.join(keys)}[/]"))
         con.print(f"  [green]✓[/] only credential present: [cyan]ONECLAW_TOKEN[/] "
                   f"[dim](a scoped 1Claw agent token, {sbx.oneclaw.seconds_left}s to live)[/]")
-        con.print(f"  [green]✓[/] model reply via 1Claw Shroud: [italic]{result.get('reply', '(none)')}[/]")
+        con.print(f"  [green]✓[/] model reply via 1Claw Shroud: [italic]{escape(result.get('reply', '(none)'))}[/]")
 
         token = sbx.oneclaw.token
         before = status_from_outside(token)

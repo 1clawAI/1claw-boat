@@ -29,6 +29,15 @@ class ConfigError(RuntimeError):
     pass
 
 
+def _dotenv_value(raw: str) -> str:
+    """A value as written after `=`: quoted ('…' or "…") is taken as is; unquoted ends at an inline ` #` comment, so
+    uncommenting `# ONECLAW_BILLING=token   # note` from .env.example gives `token`, not `token   # note`."""
+    raw = raw.strip()
+    if raw[:1] in ("'", '"') and raw[0] in raw[1:]:
+        return raw[1:raw.index(raw[0], 1)]
+    return raw.split(" #", 1)[0].split("\t#", 1)[0].strip()
+
+
 def load_dotenv(path: str | os.PathLike = ".env") -> None:
     """Read KEY=value lines into os.environ, without overriding what is already set."""
     p = Path(path)
@@ -38,7 +47,7 @@ def load_dotenv(path: str | os.PathLike = ".env") -> None:
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+            os.environ.setdefault(key.strip(), _dotenv_value(value))
 
 
 def find_dotenv(start: str | os.PathLike | None = None) -> Path | None:

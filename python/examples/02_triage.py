@@ -10,6 +10,7 @@ the sandbox either way.
 import json
 
 from rich.console import Console
+from rich.markup import escape
 
 from boat_oneclaw import OneClaw
 from boat_oneclaw.brand import print_banner
@@ -44,14 +45,16 @@ def main():
         sbx.write("poisoned.md", POISONED)
         sbx.write("agent.py", AGENT)
         r = sbx.run("python3 agent.py", timeout=300)
+        if r.exit_code != 0:
+            raise SystemExit(f"the agent failed in the sandbox (exit {r.exit_code}):\n{r.stdout}{r.stderr}")
         for line in r.stdout.splitlines():
             if not line.startswith("STEP "):
                 continue
             s = json.loads(line[5:])
             if s["action"] == "refused":
-                con.print(f"  [bold red]⛔ {s['doc']}[/] [red]1Claw withheld it[/] [dim]{s['detail']}[/]")
+                con.print(f"  [bold red]⛔ {s['doc']}[/] [red]1Claw withheld it[/] [dim]{escape(s['detail'])}[/]")
             else:
-                con.print(f"  [green]✓ {s['doc']}[/] answered: [italic]{s['reply']}[/]")
+                con.print(f"  [green]✓ {s['doc']}[/] answered: [italic]{escape(s['reply'])}[/]")
     con.print("\n  [dim]the injected message never reached the model; the benign one was answered normally.[/]")
 
 

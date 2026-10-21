@@ -78,13 +78,33 @@ The pieces:
 
 ## Setup (1Claw parent + vault)
 
-Any 1Claw parent agent with a vault that holds your model provider's key works — if you already set one up for another
-1Claw starter, reuse those IDs. The `providers/**` secret is what Shroud reads to call the model; the sandboxes never
-see it. (A `boat-1claw-setup` command that creates these for you is on the roadmap; for now reuse an existing
-parent/vault or create them from the 1Claw dashboard.)
+`boat-1claw-setup` creates both for you. Any 1Claw parent agent with a vault that holds your model provider's key also
+works — if you already set one up for another 1Claw starter, reuse those IDs. The `providers/**` secret is what Shroud
+reads to call the model; the sandboxes never see it.
 
-Under 1Claw **token billing** there is no provider key at all — 1Claw calls the model on its own account — so set
-`ONECLAW_BILLING=token` and the sandboxes get no vault access.
+### 1Claw LLM token billing (no provider key at all)
+
+With LLM token billing on for your 1Claw organisation (dashboard → Billing), 1Claw calls the model on its own account
+and bills you per token, so there is no provider key anywhere — not in the sandbox, not in the vault:
+
+```bash
+boat-1claw-setup --token-billing                       # openai / gpt-4o-mini by default
+boat-1claw-setup --token-billing --provider google      # gemini-2.5-flash
+```
+
+Setup checks that token billing is active before creating anything, leaves the vault empty, and writes
+`ONECLAW_BILLING=token` to `.env`; sandboxes then get **no vault policy at all**. OpenRouter is not offered under
+token billing.
+
+Spending guardrails go on the parent agent and every sandbox inherits them:
+
+- **One model.** Sandboxes may call only the model chosen at setup (others get `403`); `--any-model` lifts this.
+- **A daily budget per sandbox** — $5 by default under `--token-billing`. It is *per sandbox*, so a fleet of N can
+  spend up to N × the budget; size it for your fleet. A hijacked sandbox can still spend, now on your 1Claw invoice:
+  this is what bounds it.
+
+Change them later with `boat-1claw-setup --set-limits --model <model> --daily-budget 5` (or `--any-model`, or
+`--daily-budget 0` to remove it). New sandboxes get the change; running ones keep theirs.
 
 ## TypeScript
 

@@ -14,6 +14,7 @@ network boundary. There is still no long-lived model-provider key in the sandbox
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 from collections.abc import Iterator
@@ -27,6 +28,23 @@ from .identity import SandboxIdentity, create_identity, revoke_identity
 HELPER = Path(__file__).parent / "inside" / "oneclaw_sandbox.py"
 HELPER_DIR = "/home/user/.oneclaw"
 log = logging.getLogger(__name__)
+
+
+class BoatError(RuntimeError):
+    """boat refused a request; carries boat's own message (and its billing link, when that is the reason)."""
+
+
+def _boat_error(e: Exception) -> BoatError | None:
+    from boat_sdk import ApiException
+    if not isinstance(e, ApiException):
+        return None
+    try:
+        err = json.loads(e.body or "{}").get("error") or {}
+    except ValueError:
+        err = {}
+    msg = err.get("message") or e.reason or "request failed"
+    url = (err.get("details") or {}).get("billingUrl")
+    return BoatError(f"boat answered {e.status}: {msg}" + (f" ({url})" if url else ""))
 
 
 @dataclass
@@ -131,8 +149,11 @@ class OneClaw:
                 exec_command(self.boat, sandbox_id, f"mkdir -p {HELPER_DIR}", timeout_seconds=30)
                 write_text(self.boat, sandbox_id, f"{HELPER_DIR.removeprefix('/home/user/')}/oneclaw_sandbox.py",
                            HELPER.read_text())
-        except Exception:
+        except Exception as e:
             self._cleanup(sandbox_id, identity)
+            friendly = _boat_error(e)
+            if friendly:
+                raise friendly from None
             raise
         self._live[sandbox_id] = identity
         return Sandbox(self.boat, sandbox_id, identity)

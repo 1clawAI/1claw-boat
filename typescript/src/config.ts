@@ -22,6 +22,17 @@ const CLI_CONFIG = join(homedir(), ".config/1claw/config.json");
 
 export class ConfigError extends Error {}
 
+/**
+ * A value as written after `=`: quoted ('…' or "…") is taken as is; unquoted ends at an inline ` #` comment, so
+ * uncommenting `# ONECLAW_BILLING=token   # note` from .env.example gives `token`, not `token   # note`.
+ */
+export function dotenvValue(raw: string): string {
+  const v = raw.trim();
+  const q = v[0];
+  if ((q === "'" || q === '"') && v.indexOf(q, 1) > 0) return v.slice(1, v.indexOf(q, 1));
+  return v.split(/[ \t]#/, 1)[0].trim();
+}
+
 /** Read KEY=value lines into process.env, without overriding what is already set. */
 export function loadDotenv(path = ".env"): void {
   if (!existsSync(path)) return;
@@ -30,7 +41,7 @@ export function loadDotenv(path = ".env"): void {
     if (!line || line.startsWith("#") || !line.includes("=")) continue;
     const i = line.indexOf("=");
     const key = line.slice(0, i).trim();
-    if (process.env[key] === undefined) process.env[key] = line.slice(i + 1).trim().replace(/^['"]|['"]$/g, "");
+    if (process.env[key] === undefined) process.env[key] = dotenvValue(line.slice(i + 1));
   }
 }
 

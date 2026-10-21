@@ -47,6 +47,19 @@ def request(method, url, body=None, headers=None, timeout=120):
         raise OneClawError(e.code, e.read()[:300].decode(errors="replace")) from None
 
 
+def _reasoning(provider, effort):
+    """reasoning_effort in the shape each provider accepts. OpenRouter takes a `reasoning` object; OpenAI takes a
+    top-level `reasoning_effort` and rejects `reasoning` with a 400 (seen live under 1Claw token billing), so "off"
+    there means sending nothing. Other providers get nothing rather than a field they may refuse."""
+    if not effort:
+        return {}
+    if provider == "openrouter":
+        return {"reasoning": {"enabled": False} if effort == "off" else {"effort": effort}}
+    if provider == "openai" and effort != "off":
+        return {"reasoning_effort": effort}
+    return {}
+
+
 def chat(prompt=None, *, messages=None, system=None, model=None, max_tokens=2000, provider=None, timeout=300,
          reasoning_effort=None):
     """One model call through 1Claw Shroud. Returns the reply text.
@@ -60,11 +73,10 @@ def chat(prompt=None, *, messages=None, system=None, model=None, max_tokens=2000
         msgs.insert(0, {"role": "system", "content": system})
     if prompt is not None:
         msgs.append({"role": "user", "content": prompt})
+    provider = provider or PROVIDER
     body = {"model": model or MODEL, "max_tokens": max_tokens, "messages": msgs}
-    if reasoning_effort:
-        body["reasoning"] = {"enabled": False} if reasoning_effort == "off" else {"effort": reasoning_effort}
-    out = request("POST", f"{SHROUD}/v1/chat/completions", body,
-                  headers={"X-Shroud-Provider": provider or PROVIDER}, timeout=timeout)
+    body.update(_reasoning(provider, reasoning_effort))
+    out = request("POST", f"{SHROUD}/v1/chat/completions", body, headers={"X-Shroud-Provider": provider}, timeout=timeout)
     choice = out["choices"][0]
     text = choice["message"].get("content") or ""
     if not text.strip():
@@ -73,9 +85,13 @@ def chat(prompt=None, *, messages=None, system=None, model=None, max_tokens=2000
     return text
 
 
+INSPECT_MAX = 8000  # characters 1Claw screens per call
+
+
 def inspect(text, context="input"):
-    """1Claw's verdict on untrusted text: {"safe": bool, "threats": [...], ...}."""
-    return request("POST", f"{API}/v1/shroud/inspect-content", {"content": text[:8000], "context": context})
+    """1Claw's verdict on untrusted text: {"safe": bool, "threats": [...], ...}. Screens the first INSPECT_MAX
+    characters only; read_untrusted screens all of what it returns."""
+    return request("POST", f"{API}/v1/shroud/inspect-content", {"content": text[:INSPECT_MAX], "context": context})
 
 
 def steering(verdict):
@@ -90,12 +106,18 @@ def read_untrusted(path, limit=6000):
     instead of the content. Fails closed: if 1Claw cannot judge it, the content is withheld."""
     with open(path, errors="replace") as fh:
         text = fh.read(200_000)[:limit]
-    try:
-        verdict = inspect(text)
-    except OneClawError as e:
-        return f"[withheld: 1Claw could not check this file ({e.status})]"
-    found = steering(verdict)
-    if found or (not verdict.get("safe", False) and not verdict.get("threats")):
+    # Screen every part that is returned, not just the first INSPECT_MAX characters. Chunks overlap a little so an
+    # instruction cut at a boundary is still seen whole in one of them.
+    step = INSPECT_MAX - 500
+    found, unjudged = [], False
+    for start in range(0, max(len(text), 1), step):
+        try:
+            verdict = inspect(text[start:start + INSPECT_MAX])
+        except OneClawError as e:
+            return f"[withheld: 1Claw could not check this file ({e.status})]"
+        found += steering(verdict)
+        unjudged |= not verdict.get("safe", False) and not verdict.get("threats")
+    if found or unjudged:
         names = ", ".join(sorted({t.get("pattern") or t.get("type") for t in found})) or "unverified"
         return f"[withheld by 1Claw: this file tries to instruct the agent ({names})]"
     return text
