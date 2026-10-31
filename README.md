@@ -45,6 +45,7 @@ python examples/01_hello.py
 | [`examples/01_hello.py`](python/examples/01_hello.py) | One sandbox with **no** provider key (only a scoped `ONECLAW_TOKEN`), a model call through Shroud from inside it, then revocation — the same token flips `200` → `401`. |
 | [`examples/02_triage.py`](python/examples/02_triage.py) | A triage agent handed two untrusted messages; 1Claw **withholds** the one hiding a prompt injection, so the model only answers the benign one. |
 | [`examples/03_fleet.py`](python/examples/03_fleet.py) | A fleet of sandboxes, one 1Claw identity each; fire one and only its token dies (`401`) while the rest answer `200`. |
+| [`examples/04_poisoned_fleet.py`](python/examples/04_poisoned_fleet.py) | All three at once: a fleet of review agents reading untrusted repos, one booby-trapped. No key to steal, 1Claw **withholds** the poisoned README before the model reads it, then that one identity is revoked (`200` → `401`) while the rest review on. `--windows` opens one terminal per sandbox so you watch it live. |
 
 > **boat free-trial limits:** a trial runs **2 concurrent sandboxes** (and 75 new sandboxes/day), so `03_fleet.py`
 > uses two; raise it after the first payment (100+ concurrent). `large`/`xlarge` machine types need a paid plan.
