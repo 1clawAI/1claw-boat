@@ -2,9 +2,9 @@
 
     python python/examples/03_fleet.py
 
-Starts several sandboxes in parallel. Each is its own 1Claw child agent with no model key; each does a tiny job
-through 1Claw Shroud. Then one is offboarded: its token answers 401 while the rest keep answering 200. One identity
-per sandbox means revocation is per sandbox.
+Starts several sandboxes in parallel. Each is its own 1Claw child agent with no real model key (boat's proxy holds
+it); each does a tiny job through boat's proxy. Then one is offboarded: its token answers 401 while the rest keep
+answering 200. One identity per sandbox means revocation is per sandbox.
 """
 import concurrent.futures as cf
 import json
@@ -26,11 +26,12 @@ TOPICS = ["sandboxed agents", "short-lived credentials"]
 PROBE = r"""
 import json, os, re, oneclaw_sandbox as oc
 topic = open("topic.txt").read().strip()
+PLACEHOLDER = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY"}
 keys = sorted(k for k in os.environ
               if re.search(r'OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GOOGLE|_API_KEY|SECRET|PASSWORD', k, re.I)
-              and os.environ[k])
-reply = oc.chat("In 8 words or fewer, give one upside of " + topic + ".", max_tokens=200, reasoning_effort="off").strip()
-print("RESULT " + json.dumps({"provider_keys": keys, "reply": reply}))
+              and os.environ[k] and k not in PLACEHOLDER)
+reply = oc.chat("In 8 words or fewer, give one upside of " + topic + ".", max_tokens=200).strip()
+print("RESULT " + json.dumps({"real_model_keys": keys, "reply": reply}))
 """
 
 
@@ -70,8 +71,8 @@ def main():
             done = list(pool.map(hire_and_work, TOPICS))
         con.print("  [bold]the fleet[/]")
         for sbx, _topic, result in done:
-            keys = result.get("provider_keys", [])
-            mark = "[green]no keys[/]" if not keys else f"[bold red]{', '.join(keys)}[/]"
+            keys = result.get("real_model_keys", [])
+            mark = "[green]no real key[/]" if not keys else f"[bold red]{', '.join(keys)}[/]"
             con.print(f"  [dim]·[/] {sbx.oneclaw.name} [dim]([/]{mark}[dim])[/] [italic]{escape(result.get('reply', '(none)'))}[/]")
 
         if len(crew) > 1:

@@ -1,15 +1,20 @@
-"""1Claw from inside a boat sandbox. Standard library only.
+"""1Claw + boat's AI proxy, from inside a boat sandbox. Standard library only.
 
-The sandbox holds a short-lived, scoped 1Claw token in its environment (ONECLAW_TOKEN) — not a model provider key.
-This helper presents that token to 1Claw on each call; model calls go through 1Claw Shroud, which holds the provider
-key and never exposes it. When the host deletes this sandbox's 1Claw agent, the token stops working mid-flight.
+Two layers, two jobs, and no model key in the sandbox either way:
+
+  * The model key is held by **boat's AI credentials proxy**. The sandbox gets only a placeholder bearer token and a
+    proxy base URL (ANTHROPIC_AUTH_TOKEN / ANTHROPIC_BASE_URL); boat swaps in the real key at its edge. `chat()` calls
+    that proxy — 1Claw is not in the model path.
+  * **1Claw** is the sandbox's short-lived, scoped, revocable identity (ONECLAW_TOKEN), and it screens untrusted input
+    (`inspect` / `read_untrusted`) before the model ever sees it. Delete this sandbox's 1Claw agent and the token stops
+    working mid-flight — model calls through boat's proxy and screening through 1Claw both die with the identity.
 
     import oneclaw_sandbox as oc
 
-    oc.chat("Summarise this repo")                    # a model call through 1Claw Shroud
-    verdict = oc.inspect(open("README.md").read())    # is this text trying to instruct an agent?
+    oc.chat("Summarise this repo")                    # a model call through boat's proxy (no key in the sandbox)
+    verdict = oc.inspect(open("README.md").read())    # 1Claw: is this text trying to instruct an agent?
     text = oc.read_untrusted("README.md")             # the file, or a refusal if 1Claw withholds it
-    oc.remember("review", {"verdict": "SAFE"})        # this sandbox's agent memory
+    oc.remember("review", {"verdict": "SAFE"})        # this sandbox's 1Claw agent memory
     oc.recall("review")
 """
 import json
@@ -18,11 +23,14 @@ import urllib.error
 import urllib.request
 
 API = os.environ.get("ONECLAW_API_URL", "https://api.1claw.co")
-SHROUD = os.environ.get("ONECLAW_SHROUD_URL", "https://shroud.1claw.co")
 TOKEN = os.environ.get("ONECLAW_TOKEN", "")
 AGENT_ID = os.environ.get("ONECLAW_AGENT_ID", "")
-MODEL = os.environ.get("ONECLAW_MODEL", "deepseek/deepseek-v4.1-flash")
-PROVIDER = os.environ.get("ONECLAW_PROVIDER", "openrouter")
+
+# boat's AI proxy (the model path). boat injects these when `boat ai proxy` is on; the bearer is a placeholder that
+# never works off boat's edge, so there is no usable model key in the sandbox.
+AI_BASE = os.environ.get("ANTHROPIC_BASE_URL", "")
+AI_AUTH = os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
+MODEL = os.environ.get("ONECLAW_MODEL", "claude-haiku-4-5")
 
 # Content 1Claw reports as trying to steer the agent (rather than merely containing code or commands).
 STEERING = {"prompt_injection", "context_injection", "jailbreak"}
@@ -47,41 +55,37 @@ def request(method, url, body=None, headers=None, timeout=120):
         raise OneClawError(e.code, e.read()[:300].decode(errors="replace")) from None
 
 
-def _reasoning(provider, effort):
-    """reasoning_effort in the shape each provider accepts. OpenRouter takes a `reasoning` object; OpenAI takes a
-    top-level `reasoning_effort` and rejects `reasoning` with a 400 (seen live under 1Claw token billing), so "off"
-    there means sending nothing. Other providers get nothing rather than a field they may refuse."""
-    if not effort:
-        return {}
-    if provider == "openrouter":
-        return {"reasoning": {"enabled": False} if effort == "off" else {"effort": effort}}
-    if provider == "openai" and effort != "off":
-        return {"reasoning_effort": effort}
-    return {}
+def chat(prompt=None, *, messages=None, system=None, model=None, max_tokens=2000, timeout=300,
+         reasoning_effort=None, provider=None):
+    """One model call through boat's AI proxy (Anthropic Messages shape). Returns the reply text.
 
+    No model key is in the sandbox: the request carries only boat's placeholder bearer, which boat swaps for the real
+    key at its edge. 1Claw is not in this path — screen untrusted input with `inspect`/`read_untrusted` first.
 
-def chat(prompt=None, *, messages=None, system=None, model=None, max_tokens=2000, provider=None, timeout=300,
-         reasoning_effort=None):
-    """One model call through 1Claw Shroud. Returns the reply text.
-
-    max_tokens includes any reasoning the model does before it answers: reasoning models (like the default) can spend
-    a small budget entirely on thinking, so an empty reply raises instead of returning ''. reasoning_effort ("low",
-    "medium", "high", or "off") sets how long a reasoning model thinks; "off" is the reliable way to get an answer from
-    a model that otherwise reasons until it runs out of tokens."""
+    `reasoning_effort` and `provider` are accepted for backward compatibility and ignored; the proxy's default model
+    is not a reasoning model, and the provider is chosen on boat's side (`boat ai`)."""
+    if not AI_BASE or not AI_AUTH:
+        raise OneClawError(0, "no boat AI proxy in this sandbox (ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN are unset). "
+                              "Turn it on with `boat ai proxy on`, then start the sandbox again.")
     msgs = list(messages or [])
-    if system:
-        msgs.insert(0, {"role": "system", "content": system})
     if prompt is not None:
         msgs.append({"role": "user", "content": prompt})
-    provider = provider or PROVIDER
     body = {"model": model or MODEL, "max_tokens": max_tokens, "messages": msgs}
-    body.update(_reasoning(provider, reasoning_effort))
-    out = request("POST", f"{SHROUD}/v1/chat/completions", body, headers={"X-Shroud-Provider": provider}, timeout=timeout)
-    choice = out["choices"][0]
-    text = choice["message"].get("content") or ""
+    if system:
+        body["system"] = system  # Anthropic Messages API takes system as a top-level field, not a message
+    req = urllib.request.Request(AI_BASE.rstrip("/") + "/v1/messages", method="POST",
+                                 data=json.dumps(body).encode(),
+                                 headers={"content-type": "application/json", "anthropic-version": "2023-06-01",
+                                          "authorization": f"Bearer {AI_AUTH}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            out = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise OneClawError(e.code, e.read()[:300].decode(errors="replace")) from None
+    text = "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text")
     if not text.strip():
-        raise OneClawError(200, f"the model returned no text (finish_reason={choice.get('finish_reason')}); "
-                                f"raise max_tokens (it was {max_tokens}) or use a non-reasoning model")
+        raise OneClawError(200, f"the model returned no text (stop_reason={out.get('stop_reason')}); "
+                                f"raise max_tokens (it was {max_tokens})")
     return text
 
 

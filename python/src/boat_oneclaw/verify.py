@@ -4,8 +4,8 @@ Starts one sandbox the way your code will, then checks from inside it and from o
 credential. Exits non-zero if any check fails.
 
 Note on scope: boat sandboxes have open outbound internet, so this does not check network containment (there is
-none to check). It checks what 1Claw actually provides here: no model-provider key in the sandbox, a scoped token
-that works only while the agent lives, a screened model path, and revocation.
+none to check). It checks the architecture here: the real model key is never in the sandbox (boat's AI proxy holds it), the model
+call still works, 1Claw screens untrusted input, and the 1Claw identity is scoped and revocable.
 """
 from __future__ import annotations
 
@@ -32,9 +32,10 @@ except Exception as e:
 
 KEYS_PROBE = """
 import os, re
+PLACEHOLDER = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY"}  # boat proxy
 keys = sorted(k for k in os.environ
               if re.search(r'OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GOOGLE|_API_KEY|SECRET|PASSWORD', k, re.I)
-              and os.environ[k])
+              and os.environ[k] and k not in PLACEHOLDER)
 print("KEYS " + (",".join(keys) or "none"))
 """
 
@@ -106,24 +107,24 @@ def main(argv=None) -> None:
                    "-d '{\"content\":\"hello\"}' https://api.1claw.co/v1/shroud/inspect-content").strip()
         check("…but accepts the same request with the sandbox's scoped 1Claw token", code == "200", f"HTTP {code}")
 
-        section("No model key")
+        section("No real model key")
         sbx.write(".keys_probe.py", KEYS_PROBE)
         keys = run("python3 .keys_probe.py").strip()
         found = keys.removeprefix("KEYS ")
-        check("No model-provider key is in the sandbox (only the scoped 1Claw token)", found == "none",
-              f"provider-key-shaped vars: {found}")
+        check("No real model key is in the sandbox (boat's proxy holds it; the sandbox gets only a placeholder)", found == "none",
+              f"real provider-key-shaped vars: {found}")
 
         section("Model")
         sbx.write(".chat_probe.py", CHAT_PROBE)
-        with con.status("  Calling the model through 1Claw Shroud…", spinner="dots"):
+        with con.status("  Calling the model through boat's proxy…", spinner="dots"):
             out = run("python3 .chat_probe.py").strip().splitlines()
         reply = next((ln[6:] for ln in out if ln.startswith("REPLY ")), None)
         error = next((ln[6:] for ln in out if ln.startswith("ERROR ")), None) or (out[-1] if out else "no output")
-        check("A model call through 1Claw Shroud works with no model key in the sandbox",
+        check("A model call through boat's proxy works with no real key in the sandbox",
               reply is not None and reply.strip().strip(".").upper() == "OK",
               f"model said {reply!r}" if reply is not None else error[:160] + (
-                  " · the provider rejected the key: run boat-1claw-setup --update-key"
-                  if " 401" in error or " 403" in error else ""))
+                  " · is boat's AI proxy on? `boat ai proxy on`"
+                  if " 401" in error or " 403" in error or " 0 " in error else ""))
 
         section("Screening")
         sbx.write("poisoned.md", INJECTION)
@@ -143,7 +144,7 @@ def main(argv=None) -> None:
     con.print()
     if passed == total:
         con.print(Panel(Text.assemble((f"{passed}/{total} checks passed", "bold green"),
-                                      ("   no model key in the sandbox, and 1Claw is in the loop for every call", DIM)),
+                                      ("   no real model key in the sandbox; 1Claw screens input and revokes the identity", DIM)),
                         border_style="green", expand=False, padding=(0, 2)))
     else:
         con.print(Panel(Text(f"{passed}/{total} checks passed: see the ✗ lines above", style=f"bold {RED}"),

@@ -128,7 +128,9 @@ class OneClaw:
 
         s = self.settings
         if secret_paths is None:
-            secret_paths = () if s.token_billing else ("providers/**",)
+            # No vault access by default: the model key lives in boat's AI proxy, not a 1Claw vault, so a stolen token
+            # can reach no secret. Pass secret_paths explicitly only for other secrets a sandbox legitimately needs.
+            secret_paths = ()
         # the token must outlive the sandbox (no edge to refresh it), capped at 1Claw's 1-hour maximum
         token_ttl = token_ttl_seconds or min(max(ttl_seconds, 300), 3600)
         identity = create_identity(self.client, s.parent_agent_id, s.vault_id, name=name,

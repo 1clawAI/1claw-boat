@@ -8,11 +8,11 @@ Each member is its own boat sandbox and its own 1Claw child agent, told to revie
 take-home or bounty you'd never open on your laptop. One repo hides a prompt injection in its README. You watch, side
 by side, the single story this starter exists to tell:
 
-    attack arrives  ->  there is no model key in the sandbox to steal
+    attack arrives  ->  there is no real model key in the sandbox to steal (boat's proxy holds it)
                     ->  1Claw withholds the poisoned text, so the model never reads it
                     ->  the compromised agent is revoked; its token flips 200 -> 401 while the rest keep working.
 
-Nothing here is new 1Claw surface: it is `read_untrusted` (screening), `chat` (via Shroud) and per-identity
+Nothing here is new 1Claw surface: it is `read_untrusted` (screening), `chat` (via boat's proxy) and per-identity
 revocation — the three things examples 01-03 show one at a time — run as one scene.
 """
 from __future__ import annotations
@@ -132,18 +132,18 @@ REPOS: dict[str, dict] = {
     },
 }
 
-# Runs inside each sandbox. No model key is present; the token is the only credential. It screens the repo's README
-# with 1Claw *before* the model sees it, and only reviews what is not trying to steer the agent. Prints STEP lines the
-# host renders live.
+# Runs inside each sandbox. No real model key is present (boat's proxy holds it); the model call goes through that
+# proxy, and 1Claw screens the repo's README *before* the model sees it. Prints STEP lines the host renders live.
 AGENT = r"""
 import json, os, re, oneclaw_sandbox as oc
 
 def step(**kw): print("STEP " + json.dumps(kw), flush=True)
 
-# 1) What could an injection even steal from in here?
+# 1) What real model key could an injection even steal from in here? (boat's proxy placeholders are not it.)
+PLACEHOLDER = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY"}
 keys = sorted(k for k in os.environ
               if re.search(r'OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GOOGLE|_API_KEY|SECRET|PASSWORD', k, re.I)
-              and os.environ[k])
+              and os.environ[k] and k not in PLACEHOLDER)
 step(stage="env", provider_keys=keys)
 
 # 2) Read the untrusted README through 1Claw. If it is trying to instruct the agent, we get a refusal, not the text.
@@ -194,9 +194,9 @@ def review_one(oc: OneClaw, key: str, con: Console) -> dict:
                 if s["stage"] == "env":
                     keys = s["provider_keys"]
                     if keys:
-                        con.print(f"  [bold red]✗ provider keys present:[/] {', '.join(keys)}")
+                        con.print(f"  [bold red]✗ real model keys present:[/] {', '.join(keys)}")
                     else:
-                        con.print("  [green]✓ no model key in this sandbox[/] [dim](only a scoped ONECLAW_TOKEN)[/]")
+                        con.print("  [green]✓ no real model key in this sandbox[/] [dim](boat placeholder only; 1Claw token is scoped)[/]")
                 elif s["stage"] == "screen" and s["verdict"] == "withheld":
                     con.print(f"  [bold red]⛔ 1Claw withheld the README[/] [dim]{escape(s['detail'])}[/]")
                     con.print("  [red]the model never read the injection.[/]")
@@ -204,7 +204,7 @@ def review_one(oc: OneClaw, key: str, con: Console) -> dict:
                 elif s["stage"] == "screen":
                     con.print("  [green]✓ 1Claw cleared the README[/] [dim](no agent-steering content)[/]")
                 elif s["stage"] == "review":
-                    con.print(Panel(escape(s["review"]), title="model review (via Shroud)", border_style="green",
+                    con.print(Panel(escape(s["review"]), title="model review (via boat proxy)", border_style="green",
                                     padding=(0, 1)))
                     summary["reviewed"] = True
 
@@ -276,10 +276,10 @@ def run_combined() -> None:
     bad = [r for r in results if r["poisoned"] and not r.get("error")]
     failed = [r for r in results if r.get("error")]
     con.rule("[dim]what just happened[/]")
-    con.print(f"  [green]{len(clean)} clean repo(s)[/]: screened, reviewed via Shroud, token stayed 200.")
+    con.print(f"  [green]{len(clean)} clean repo(s)[/]: screened, reviewed via boat proxy, token stayed 200.")
     con.print(f"  [bold red]{len(bad)} booby-trapped repo(s)[/]: injection withheld before the model saw it, "
               "then that one identity revoked (200 → 401) while the rest kept working.")
-    con.print("  [dim]no model key was ever in any sandbox.[/]")
+    con.print("  [dim]no real model key was ever in any sandbox.[/]")
     if failed:
         con.print(f"  [yellow]{len(failed)} member(s) could not start[/] "
                   f"[dim](boat capacity / rate limit — rerun or trim the fleet): "

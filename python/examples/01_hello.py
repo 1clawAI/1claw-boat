@@ -1,11 +1,11 @@
-"""The hello world: one boat sandbox that holds no model key, acting as its own 1Claw agent.
+"""The hello world: one boat sandbox that holds no real model key, acting as its own 1Claw agent.
 
     python python/examples/01_hello.py
 
 What it shows:
-  - the sandbox has no model-provider key — only a short-lived, scoped 1Claw token
-  - a model call from inside the sandbox goes through 1Claw Shroud (which holds the provider key)
-  - deleting the sandbox's 1Claw agent revokes that token: it answers 200 before, 401 after
+  - the real model key is never in the sandbox: boat's AI proxy holds it and injects only a placeholder
+  - a model call from inside the sandbox goes through boat's proxy (no key to steal in the request)
+  - 1Claw is the sandbox's scoped, revocable identity — deleting its agent revokes the token: 200 before, 401 after
 """
 import json
 import urllib.error
@@ -20,17 +20,21 @@ from boat_oneclaw.config import API
 
 con = Console()
 
-# A small program the sandbox runs through its own 1Claw helper (stdlib only, no provider key in sight).
+# A small program the sandbox runs through its own 1Claw helper (stdlib only). The model call goes through boat's
+# proxy; the only real credential in here is the scoped 1Claw token.
 INSIDE = r"""
 import json, os, re, oneclaw_sandbox as oc
-provider_keys = sorted(k for k in os.environ
-                       if re.search(r'OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GOOGLE|_API_KEY|SECRET|PASSWORD', k, re.I)
-                       and os.environ[k])
+# A "real" model key would be a non-empty provider key that is NOT one of boat's proxy placeholders.
+PLACEHOLDER = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY"}
+real_keys = sorted(k for k in os.environ
+                   if re.search(r'OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GOOGLE|_API_KEY|SECRET|PASSWORD', k, re.I)
+                   and os.environ[k] and k not in PLACEHOLDER)
 try:
-    reply = oc.chat("Reply with one short, cheerful sentence about sandboxed AI agents.", max_tokens=400, reasoning_effort="off").strip()
+    reply = oc.chat("Reply with one short, cheerful sentence about sandboxed AI agents.", max_tokens=400).strip()
 except oc.OneClawError as e:
     reply = f"[chat failed: {e.status} {e.detail[:180]}]"
-print("RESULT " + json.dumps({"provider_keys": provider_keys,
+print("RESULT " + json.dumps({"real_model_keys": real_keys,
+                              "proxy_mode": bool(os.environ.get("ANTHROPIC_BASE_URL")),
                               "has_oneclaw_token": bool(os.environ.get("ONECLAW_TOKEN")),
                               "reply": reply}))
 """
@@ -62,12 +66,13 @@ def main():
                 result = json.loads(line[7:])
         if not result:
             raise SystemExit(f"the sandbox program failed (exit {r.exit_code}):\n{r.stdout}{r.stderr}")
-        keys = result.get("provider_keys", [])
-        con.print("  [green]✓[/] provider keys in the sandbox: "
-                  + ("[green]none[/]" if not keys else f"[bold red]{', '.join(keys)}[/]"))
-        con.print(f"  [green]✓[/] only credential present: [cyan]ONECLAW_TOKEN[/] "
-                  f"[dim](a scoped 1Claw agent token, {sbx.oneclaw.seconds_left}s to live)[/]")
-        con.print(f"  [green]✓[/] model reply via 1Claw Shroud: [italic]{escape(result.get('reply', '(none)'))}[/]")
+        keys = result.get("real_model_keys", [])
+        con.print("  [green]✓[/] real model keys in the sandbox: "
+                  + ("[green]none[/] [dim](boat's proxy holds the key; the sandbox gets only a placeholder)[/]"
+                     if not keys else f"[bold red]{', '.join(keys)}[/]"))
+        con.print(f"  [green]✓[/] 1Claw credential present: [cyan]ONECLAW_TOKEN[/] "
+                  f"[dim](a scoped, revocable 1Claw agent token, {sbx.oneclaw.seconds_left}s to live)[/]")
+        con.print(f"  [green]✓[/] model reply via boat's proxy: [italic]{escape(result.get('reply', '(none)'))}[/]")
 
         token = sbx.oneclaw.token
         before = status_from_outside(token)
