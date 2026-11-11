@@ -17,6 +17,16 @@ Two layers, two jobs, and no model key in the sandbox either way:
     oc.call("payments", "/v1/charges")                # an API call 1Claw makes for you: the secret never comes here
     oc.remember("review", {"verdict": "SAFE"})        # this sandbox's 1Claw agent memory
     oc.recall("review")
+
+From a shell (the starter installs this file as `oc`):
+
+    oc call payments /v1/charges -X POST -d '{"amount": 4200}'
+    oc read README.md            # the file if 1Claw clears it, a refusal if not
+    oc chat "Summarise this"
+    oc whoami
+
+And for tools that just need a base URL (curl, SDKs, CLIs): a local endpoint, started with the sandbox, forwards
+http://127.0.0.1:8377/<binding>/... through 1Claw. Each binding's URL is in <BINDING>_BASE_URL.
 """
 import json
 import os
@@ -184,3 +194,109 @@ def recall(key):
         if e.status == 404:
             return None
         raise
+
+
+# ---- the local endpoint and the `oc` command -------------------------------------------------------------------------
+PORT = int(os.environ.get("ONECLAW_PROXY_PORT", "8377"))
+FORWARD = {"accept", "content-type", "idempotency-key"}  # request headers passed on; never an Authorization header
+
+
+def proxied(binding, path, method, raw, headers):
+    """One request through a binding, for the local endpoint. Returns (status, content type, bytes)."""
+    body = None
+    if raw:
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = raw.decode(errors="replace")
+    try:
+        r = call(binding, path, method=method, body=body,
+                 headers={k: v for k, v in headers.items() if k.lower() in FORWARD} or None)
+        status, payload = int(r.get("status") or 502), r.get("body")
+    except OneClawError as e:
+        status, payload = (e.status if 400 <= e.status < 600 else 502), {"error": f"1Claw: {e.detail}"}
+    if isinstance(payload, str):
+        return status, "text/plain; charset=utf-8", payload.encode()
+    return status, "application/json", json.dumps(payload).encode()
+
+
+def serve(port=PORT):
+    """http://127.0.0.1:<port>/<binding>/<path> -> the same path on that binding's API, made by 1Claw."""
+    import http.server
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def handle_any(self):
+            binding, _, rest = self.path.lstrip("/").partition("/")
+            n = int(self.headers.get("content-length") or 0)
+            status, ctype, data = proxied(binding, "/" + rest, self.command, self.rfile.read(n) if n else b"", dict(self.headers))
+            self.send_response(status)
+            self.send_header("content-type", ctype)
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
+
+        def log_message(self, *args):
+            pass
+
+    http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+
+
+def main(argv=None):
+    import argparse
+    import sys
+    ap = argparse.ArgumentParser(prog="oc", description="1Claw from this sandbox's shell.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("call", help="an API call through a binding; 1Claw adds the credential")
+    c.add_argument("binding")
+    c.add_argument("path", nargs="?", default="/")
+    c.add_argument("-X", "--method", default=None)
+    c.add_argument("-d", "--data", help="request body (JSON, or @file)")
+    r = sub.add_parser("read", help="print a file you did not write, unless 1Claw finds instructions aimed at you")
+    r.add_argument("file")
+    ch = sub.add_parser("chat", help="one model call through boat's proxy")
+    ch.add_argument("prompt")
+    sub.add_parser("whoami", help="this sandbox's identity and what it may use")
+    sub.add_parser("proxy", help="run the local endpoint (the starter starts it for you)")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "call":
+            data = a.data
+            if data and data.startswith("@"):
+                with open(data[1:]) as fh:
+                    data = fh.read()
+            body = None
+            if data:
+                try:
+                    body = json.loads(data)
+                except ValueError:
+                    body = data
+            out = call(a.binding, a.path, method=a.method or ("POST" if data else "GET"), body=body)
+            payload = out.get("body")
+            print(payload if isinstance(payload, str) else json.dumps(payload, indent=2))
+            return 0 if int(out.get("status") or 0) < 400 else 1
+        if a.cmd == "read":
+            text = read_untrusted(a.file, limit=200_000)
+            print(text)
+            return 1 if text.startswith("[withheld") else 0
+        if a.cmd == "chat":
+            print(chat(a.prompt))
+        elif a.cmd == "whoami":
+            names = [n for n in os.environ.get("ONECLAW_BINDINGS", "").split(",") if n]
+            print(f"1Claw agent {AGENT_ID}")
+            print("model calls: " + (f"boat's proxy ({model_route()[0]})" if PROXY else "no boat proxy in this sandbox"))
+            for n in names:
+                print(f"binding {n}: oc call {n} <path>   or   {os.environ.get(n.upper().replace('-', '_') + '_BASE_URL', '')}")
+            if not names:
+                print("no bindings")
+        elif a.cmd == "proxy":
+            serve()
+    except OneClawError as e:
+        print(f"oc: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

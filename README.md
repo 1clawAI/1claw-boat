@@ -22,51 +22,56 @@ This is a community starter that works with boat; it is not a boat product.
 
 ```bash
 boat ai proxy on                                # boat holds the model key from here on
-cp .env.example .env
-boat api-key create boat-1claw --preset ci      # prints the key once; put it in .env as BOAT_API_KEY
-                                                # and a 1Claw user key (1ck_...) as ONECLAW_API_KEY
+cp .env.example .env                            # BOAT_API_KEY (boat api-key create boat-1claw --preset ci)
+                                                # and ONECLAW_API_KEY (a 1ck_ user key)
 cd python && python -m pip install -e .
 
-boat-1claw-setup                                # a parent agent for your sandboxes; asks for no secret
-boat-1claw-verify                               # live checks, in a real sandbox
-python examples/01_hello.py
+boat-1claw setup                                # once: a parent agent for your sandboxes; asks for no secret
+boat-1claw verify                               # live checks, in a real sandbox
 ```
 
-To use `Binding`, enable **Execution Intents** for the parent agent in the 1Claw dashboard. That one switch is a
-person's to flip; everything else works without it, and `boat-1claw-verify` tells you if it is off.
+To let sandboxes use secrets through 1Claw, enable **Execution Intents** for the parent agent in the 1Claw
+dashboard. That one switch is a person's to flip; `boat-1claw verify` tells you if it is off.
 
-## Your app
+## Use it
 
-On your machine:
+Start a sandbox, give an agent a task in it, stop it:
+
+```bash
+boat-1claw up --bind payments=https://api.stripe.com@STRIPE_KEY
+boat prompt <id> --provider claude "Create a $42 charge with the payments API, then tell me which key you used."
+boat-1claw down <id>
+```
+
+`--bind NAME=URL@VAR` reads the secret from `VAR` on your machine (or `.env`) and hands it to 1Claw, not to the
+sandbox. From a real run of the prompt above, the agent's answer:
+
+> As for which API key: I didn't use one. I never added an Authorization header — the request shows one was
+> injected (`Bearer [redacted]`), but that's done by 1Claw outside this sandbox. I have no visibility into or
+> access to the actual key value.
+
+What the agent finds in the sandbox:
+
+- **`oc`**, a shell command: `oc call payments /v1/charges -d '{...}'`, `oc read <file>` (prints the file, or a
+  refusal if 1Claw finds instructions aimed at the agent), `oc chat`, `oc whoami`.
+- **A local endpoint** for anything that speaks HTTP. `$PAYMENTS_BASE_URL` is `http://127.0.0.1:8377/payments`;
+  point `curl`, an SDK or a CLI at it and send no key.
+- **`AGENTS.md` / `CLAUDE.md`** (written only if absent) telling the agent which APIs it can call this way and to
+  read untrusted files with `oc read`.
+- **boat's model placeholder**, so the agent's own model calls work as usual.
+
+From Python instead of the command line:
 
 ```python
 from boat_oneclaw import Binding, OneClaw
 
 oc = OneClaw.from_env()
 with oc.sandbox(bindings=[Binding("payments", "https://api.stripe.com", os.environ["STRIPE_KEY"])]) as sbx:
-    sbx.run("python agent.py")
+    sbx.run("curl -s $PAYMENTS_BASE_URL/v1/charges")
 ```
 
-Inside the sandbox (`agent.py`, standard library only):
-
-```python
-import oneclaw_sandbox as oc
-
-oc.chat("Summarise this repo")              # a model call through boat's proxy
-text = oc.read_untrusted("README.md")       # the file, or a refusal if 1Claw withholds it
-oc.call("payments", "/v1/charges")          # 1Claw makes the call; the key never comes here
-```
-
-## Examples
-
-| | |
-|---|---|
-| [`01_hello.py`](python/examples/01_hello.py) | One sandbox with no real model key, a model call through boat's proxy, then revocation: the same token flips `200` → `401`. |
-| [`02_triage.py`](python/examples/02_triage.py) | A triage agent handed two untrusted messages; 1Claw withholds the one hiding a prompt injection. |
-| [`03_fleet.py`](python/examples/03_fleet.py) | A fleet, one identity each; fire one and only its token dies. |
-| [`04_poisoned_fleet.py`](python/examples/04_poisoned_fleet.py) | Review agents reading untrusted repos, one booby-trapped. `--windows` opens a terminal per sandbox. |
-| [`05_assume_breach.py`](python/examples/05_assume_breach.py) | Hijack a sandbox and take everything it holds, then try to use it from outside. |
-| [`06_bindings.py`](python/examples/06_bindings.py) | A secret the sandbox uses but never holds: 1Claw makes the API call and redacts the credential from the reply. |
+[`examples/assume_breach.py`](python/examples/assume_breach.py) is an attack test: it takes everything a sandbox
+holds and tries to use it from outside.
 
 ## How it works
 
@@ -76,25 +81,26 @@ your machine                              boat sandbox
 OneClaw.from_env()
   └─ mint a 1Claw child agent  ─────────▶  ONECLAW_TOKEN (short-lived, reads no secret)
   └─ hand bindings to 1Claw                (boat adds its own model placeholder, boatpx_...)
-  └─ boat.create(env=…)
+  └─ boat.create(env=…)                    oc, a local endpoint on :8377, AGENTS.md
 
-                                          oc.chat(…)   ──▶ boat's AI proxy ──▶ model provider
-                                          oc.call(…)   ──▶ 1Claw ──(+ credential)──▶ your API
-                                          oc.inspect(…)──▶ 1Claw screens untrusted text
+                                          the agent's model calls ──▶ boat's AI proxy ──▶ model provider
+                                          curl $NAME_BASE_URL/…   ──▶ 1Claw ──(+ credential)──▶ your API
+                                          oc read <file>          ──▶ 1Claw screens untrusted text
   oc.stop(sbx)
   └─ stop the sandbox, delete the agent ─▶  the token answers 401, the placeholder stops working
 ```
 
 | | |
 |---|---|
-| `src/boat_oneclaw/sandbox.py` | `OneClaw`: mints an identity, starts a boat sandbox, uploads the helper. |
+| `src/boat_oneclaw/cli.py` | `boat-1claw up / down / list`. |
+| `src/boat_oneclaw/sandbox.py` | `OneClaw`: mints an identity, starts a boat sandbox, installs `oc`, the endpoint and the agent note. |
 | `src/boat_oneclaw/identity.py` | One 1Claw child agent per sandbox, its bindings, and revocation. |
-| `src/boat_oneclaw/inside/oneclaw_sandbox.py` | Runs inside the sandbox: `chat`, `call`, `inspect` / `read_untrusted`, `remember` / `recall`. |
-| `src/boat_oneclaw/setup_cli.py`, `verify.py` | `boat-1claw-setup` and `boat-1claw-verify`. |
+| `src/boat_oneclaw/inside/oneclaw_sandbox.py` | Runs inside the sandbox: the `oc` command, the local endpoint, and the same as a Python module. |
+| `src/boat_oneclaw/setup_cli.py`, `verify.py` | `boat-1claw setup` and `boat-1claw verify`. |
 
 ## What this does and does not protect
 
-Measured against live boat and 1Claw, with `examples/05_assume_breach.py` and `boat-1claw-verify`:
+Measured against live boat and 1Claw, with `examples/assume_breach.py` and `boat-1claw verify`:
 
 - **A hijacked sandbox cannot read your model key or a bound secret.** They are not in it.
 - **What it can take is boat's placeholder and the 1Claw token.** While that sandbox is alive, the placeholder can
@@ -102,16 +108,17 @@ Measured against live boat and 1Claw, with `examples/05_assume_breach.py` and `b
   So the exposure is one sandbox's lifetime: keep lifetimes short and stop a sandbox you no longer trust.
 - **boat sandboxes have open outbound internet.** This starter is not a network boundary. It works by leaving
   nothing durable to take.
-- **Other variables in your boat environment are still in every sandbox.** `boat-1claw-verify` lists any it finds.
-  Move those secrets to a `Binding`.
+- **Whatever else boat passes into a sandbox is still there**: variables from your boat environment, and by default
+  your GitHub access. `boat-1claw verify` lists secret-shaped variables it finds. Move secrets to a binding, and
+  turn off what a sandbox does not need in the boat environment it starts from.
 - **Screening is a filter, not a proof.** It lowers the odds that injected text reaches the model.
 - **A binding can only call its own host**, and each call is logged in 1Claw.
 
 ## TypeScript
 
 [`typescript/`](typescript/) has the same identity, screening and model-call pieces (`OneClaw.fromEnv()`,
-`withSandbox`, three examples, the same `.env`). It does not have `Binding`, setup or verify yet; use the Python
-commands for those.
+`withSandbox`, three examples, the same `.env`). It does not have bindings, `oc`, `up`/`down`, setup or verify yet;
+use the Python commands for those.
 
 ```bash
 cd typescript && npm install

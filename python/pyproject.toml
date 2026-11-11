@@ -15,6 +15,7 @@ dependencies = ["boat-sdk>=1", "oneclaw>=0.61.13", "rich>=13"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
+boat-1claw = "boat_oneclaw.cli:main"
 boat-1claw-setup = "boat_oneclaw.setup_cli:main"
 boat-1claw-verify = "boat_oneclaw.verify:main"
 

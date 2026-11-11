@@ -137,8 +137,9 @@ def main(argv=None) -> None:
         check("No real model key is in the sandbox (boat's proxy holds it; the sandbox gets only a placeholder)", found == "none",
               f"real model keys: {found}")
         if other != "none":
-            con.print(Text(f"  !  your boat environment also puts these in every sandbox: {other}", style="yellow"))
-            con.print(Text("     a hijacked sandbox can read them. Hand such secrets to 1Claw as a Binding instead.", style=DIM))
+            con.print(Text(f"  !  also in this sandbox, and not boat placeholders: {other}", style="yellow"))
+            con.print(Text("     boat or your boat environment put them there, and a hijacked sandbox can read them. "
+                           "Check what each one grants.", style=DIM))
 
         section("Model")
         sbx.write(".chat_probe.py", CHAT_PROBE)

@@ -376,3 +376,43 @@ def test_call_asks_1claw_to_make_the_request(monkeypatch):
     assert req.full_url.endswith("/v1/agents/agent-1/execute") and req.get_header("Authorization") == "Bearer agent-token"
     assert json.loads(req.data) == {"binding": "payments", "intent_type": "http",
                                     "params": {"method": "POST", "path": "/charges?limit=2", "body": {"a": 1}}}
+
+
+def test_the_local_endpoint_and_oc_command_go_through_the_binding(monkeypatch, capsys):
+    oc, sent = _helper(monkeypatch, "oneclaw_sandbox_cli")
+    status, ctype, data = oc.proxied("payments", "/v1/charges?limit=1", "POST", b'{"amount": 1}',
+                                     {"Content-Type": "application/json", "Authorization": "Bearer from-the-tool", "X-Other": "1"})
+    assert (status, ctype, json.loads(data)) == (200, "application/json", {"ok": True})
+    params = json.loads(sent[0].data)["params"]
+    assert params == {"method": "POST", "path": "/v1/charges?limit=1", "body": {"amount": 1}, "headers": {"Content-Type": "application/json"}}
+    assert oc.main(["call", "payments", "/x", "-d", '{"a": 1}']) == 0 and '"ok": true' in capsys.readouterr().out
+    assert json.loads(sent[1].data)["params"]["method"] == "POST"  # a body implies POST
+
+
+def test_start_wires_bindings_for_shell_tools_and_agents(monkeypatch):
+    from boat_oneclaw import sandbox
+    oc, writes = _make_oc(monkeypatch)
+    oc.start(bindings=[Binding("payments", "https://api.example.com", "sk_secret")])
+    env = oc.boat.created.env
+    assert env["PAYMENTS_BASE_URL"] == "http://127.0.0.1:8377/payments" and env["ONECLAW_BINDINGS"] == "payments"
+    note = dict(writes)[".oneclaw/AGENTS.md"]
+    assert "oc call payments" in note and "oc read" in note and "sk_secret" not in note
+    assert ".oneclaw/oc" in dict(writes) and "sk_secret" not in sandbox.agent_note([])
+
+
+def test_up_reads_the_secret_from_a_variable_and_down_revokes(tmp_path, monkeypatch, capsys):
+    from boat_oneclaw import cli
+    monkeypatch.setattr(cli, "STATE", tmp_path / "state.json")
+    monkeypatch.setattr(cli, "find_dotenv", lambda: None)
+    monkeypatch.setenv("STRIPE_KEY", "sk_secret")
+    oc, _ = _make_oc(monkeypatch)
+    monkeypatch.setattr(cli.OneClaw, "from_env", classmethod(lambda cls: oc))
+    assert cli.main(["up", "--bind", "payments=https://api.stripe.com@STRIPE_KEY"]) == 0
+    out = capsys.readouterr().out
+    assert "bx_test" in out and "sk_secret" not in out and "sk_secret" not in (tmp_path / "state.json").read_text()
+    assert oc.client.bindings.created[0]["credential"]["token"] == "sk_secret"
+    assert cli.main(["down", "bx_test"]) == 0
+    assert oc.boat.stopped == ["bx_test"] and oc.client.agents.deleted == ["child-1"] and json.loads((tmp_path / "state.json").read_text()) == {}
+    monkeypatch.delenv("STRIPE_KEY")
+    assert cli.main(["up", "--bind", "payments=https://api.stripe.com@STRIPE_KEY"]) == 1  # no secret, nothing started
+    assert cli.main(["up", "--bind", "nonsense"]) == 1

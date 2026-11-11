@@ -116,8 +116,8 @@ def main(argv=None) -> None:
     con.print()
     con.print(Text.assemble(("  One switch is yours: ", "bold"), ("to use secrets through 1Claw (Binding), enable ", DIM),
                             ("Execution Intents", "bold"), (f" for {args.name}-parent in the 1Claw dashboard.", DIM)))
-    con.print(Panel(Text.assemble(("Ready. ", "bold green"), ("Next:  ", DIM), ("boat-1claw-verify", "bold"),
-                                  ("   then   ", DIM), ("python examples/01_hello.py", "bold")),
+    con.print(Panel(Text.assemble(("Ready. ", "bold green"), ("Next:  ", DIM), ("boat-1claw verify", "bold"),
+                                  ("   then   ", DIM), ("boat-1claw up", "bold")),
                     border_style="green", expand=False, padding=(0, 2)))
 
 
