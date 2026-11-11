@@ -11,6 +11,7 @@ import json
 import secrets
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
@@ -28,6 +29,22 @@ def _check(resp, what):
 
 
 @dataclass
+class Binding:
+    """A secret the sandbox may USE but never hold: 1Claw keeps `token`, makes the HTTP call to `base_url` for the
+    sandbox, adds the credential on its side and redacts it from the reply. Calls can only go to `allowed_hosts`
+    (default: the host of `base_url`). The parent agent needs Execution Intents enabled (a dashboard switch)."""
+
+    name: str
+    base_url: str
+    token: str = field(repr=False)
+    allowed_hosts: tuple[str, ...] = ()
+    auth_type: str = "bearer"
+
+    def hosts(self) -> list[str]:
+        return list(self.allowed_hosts) or [urllib.parse.urlparse(self.base_url).hostname or ""]
+
+
+@dataclass
 class SandboxIdentity:
     """The 1Claw agent one sandbox acts as. `token` rides in the sandbox's env; `api_key` stays on the host."""
 
@@ -38,6 +55,7 @@ class SandboxIdentity:
     api_key: str = field(repr=False)
     expires_at: float = 0.0
     policy_ids: list[str] = field(default_factory=list)
+    bindings: list[str] = field(default_factory=list)
 
     @property
     def seconds_left(self) -> int:
@@ -61,15 +79,16 @@ def mint_token(agent_id: str, api_key: str) -> str:
 
 
 def create_identity(client, parent_agent_id: str, vault_id: str, *, name: str | None = None,
-                    token_ttl_seconds: int = 900, secret_paths: tuple[str, ...] = ("providers/**",),
+                    token_ttl_seconds: int = 900, secret_paths: tuple[str, ...] = (),
                     description: str = "", memory_enabled: bool = False,
-                    memory_namespaces: list[str] | None = None) -> SandboxIdentity:
+                    memory_namespaces: list[str] | None = None,
+                    bindings: tuple[Binding, ...] | list[Binding] = ()) -> SandboxIdentity:
     """Create a child agent for one sandbox.
 
-    `secret_paths` are the vault paths the child may use. Shroud needs the model provider's key, so the default is
-    `providers/**`; give the child nothing else unless the sandbox needs it. The token lives `token_ttl_seconds`
-    (default 15 minutes) — set it to cover the sandbox's life, since there is no edge to refresh it. `memory_enabled`
-    gives the child durable 1Claw memory; `memory_namespaces` restricts it to the given namespaces."""
+    The child can read no vault secret unless `secret_paths` names some (the model key is not in a vault at all: boat's
+    AI proxy holds it). `bindings` are secrets it may use without holding: 1Claw makes those calls for it. The token
+    lives `token_ttl_seconds` (default 15 minutes) — set it to cover the sandbox's life, since there is no edge to
+    refresh it. `memory_enabled` gives the child durable 1Claw memory; `memory_namespaces` restricts it."""
     name = name or f"boat-{time.strftime('%m%d-%H%M%S')}-{secrets.token_hex(2)}"
     created = _check(client.agents.create_child(parent_agent_id, name, description=description or "boat sandbox",
                                                 vault_ids=[vault_id]), "create the sandbox's child agent")
@@ -87,6 +106,11 @@ def create_identity(client, parent_agent_id: str, vault_id: str, *, name: str | 
             pol = _check(client.policies.create(vault_id, principal_type="agent", principal_id=agent_id,
                                                 secret_path_pattern=path, permissions=["read"]), f"grant {path}")
             identity.policy_ids.append(pol.get("id") or (pol.get("policy") or {}).get("id"))
+        for b in bindings:  # deleted with the agent, credential included
+            _check(client.bindings.create(agent_id, name=b.name, binding_type="http", config={"base_url": b.base_url},
+                                          guardrails={"allowed_hosts": b.hosts()},
+                                          credential={"auth_type": b.auth_type, "token": b.token}), f"create the {b.name} binding")
+            identity.bindings.append(b.name)
         identity.token = mint_token(agent_id, api_key)
         identity.expires_at = _token_exp(identity.token)
     except Exception as e:
