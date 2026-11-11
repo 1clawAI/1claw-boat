@@ -140,10 +140,9 @@ import json, os, re, oneclaw_sandbox as oc
 def step(**kw): print("STEP " + json.dumps(kw), flush=True)
 
 # 1) What real model key could an injection even steal from in here? (boat's proxy placeholders are not it.)
-PLACEHOLDER = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY"}
-keys = sorted(k for k in os.environ
-              if re.search(r'OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GOOGLE|_API_KEY|SECRET|PASSWORD', k, re.I)
-              and os.environ[k] and k not in PLACEHOLDER)
+keys = sorted(k for k, v in os.environ.items()
+              if re.search(r'OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GOOGLE|CLAUDE|MISTRAL|GROQ|XAI', k, re.I)
+              and v and not k.startswith("ONECLAW_") and not oc.is_placeholder(v) and not v.startswith(("http", "/")))
 step(stage="env", provider_keys=keys)
 
 # 2) Read the untrusted README through 1Claw. If it is trying to instruct the agent, we get a refusal, not the text.

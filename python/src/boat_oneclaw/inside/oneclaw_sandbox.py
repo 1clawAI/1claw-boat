@@ -3,7 +3,7 @@
 Two layers, two jobs, and no model key in the sandbox either way:
 
   * The model key is held by **boat's AI credentials proxy**. The sandbox gets only a placeholder bearer token and a
-    proxy base URL (ANTHROPIC_AUTH_TOKEN / ANTHROPIC_BASE_URL); boat swaps in the real key at its edge. `chat()` calls
+    proxy base URL (a `boatpx_` placeholder and BOAT_AI_PROXY_URL); boat swaps in the real key at its edge. `chat()` calls
     that proxy — 1Claw is not in the model path.
   * **1Claw** is the sandbox's short-lived, scoped, revocable identity (ONECLAW_TOKEN), and it screens untrusted input
     (`inspect` / `read_untrusted`) before the model ever sees it. Delete this sandbox's 1Claw agent and the token stops
@@ -14,6 +14,7 @@ Two layers, two jobs, and no model key in the sandbox either way:
     oc.chat("Summarise this repo")                    # a model call through boat's proxy (no key in the sandbox)
     verdict = oc.inspect(open("README.md").read())    # 1Claw: is this text trying to instruct an agent?
     text = oc.read_untrusted("README.md")             # the file, or a refusal if 1Claw withholds it
+    oc.call("payments", "/v1/charges")                # an API call 1Claw makes for you: the secret never comes here
     oc.remember("review", {"verdict": "SAFE"})        # this sandbox's 1Claw agent memory
     oc.recall("review")
 """
@@ -26,11 +27,35 @@ API = os.environ.get("ONECLAW_API_URL", "https://api.1claw.co")
 TOKEN = os.environ.get("ONECLAW_TOKEN", "")
 AGENT_ID = os.environ.get("ONECLAW_AGENT_ID", "")
 
-# boat's AI proxy (the model path). boat injects these when `boat ai proxy` is on; the bearer is a placeholder that
-# never works off boat's edge, so there is no usable model key in the sandbox.
-AI_BASE = os.environ.get("ANTHROPIC_BASE_URL", "")
-AI_AUTH = os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
-MODEL = os.environ.get("ONECLAW_MODEL", "claude-haiku-4-5")
+# boat's AI proxy (the model path). With `boat ai proxy on`, boat injects BOAT_AI_PROXY_URL and, for each model
+# credential connected to the account, a placeholder ("boatpx_...") in that provider's usual variable. The proxy
+# mirrors each provider's API under /<provider>/ and swaps the placeholder for the real key on boat's side.
+PROXY = os.environ.get("BOAT_AI_PROXY_URL", "").rstrip("/")
+ROUTES = {  # provider: (variables that may hold its placeholder, path under the proxy, default model, wire format)
+    "openrouter": (("OPENROUTER_API_KEY",), "/openrouter/api/v1/chat/completions", "anthropic/claude-haiku-4.5", "openai"),
+    "anthropic": (("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"), "/anthropic/v1/messages", "claude-haiku-4-5", "anthropic"),
+    "openai": (("OPENAI_API_KEY",), "/openai/v1/chat/completions", "gpt-4o-mini", "openai"),
+}
+
+
+def is_placeholder(value):
+    """boat's proxy placeholders are not keys: they only work through boat's proxy, while this sandbox is alive."""
+    return "boatpx_" in str(value)  # some carry a provider-style prefix in front, e.g. sk-ant-oat01-boatpx_...
+
+
+def model_route(provider=None):
+    """(provider, placeholder, url, default model, wire format) for the model credential boat injected."""
+    wanted = provider or os.environ.get("ONECLAW_PROVIDER")
+    for name in ([wanted] if wanted else ROUTES):
+        if name not in ROUTES:
+            raise OneClawError(0, f"unknown provider {name!r}: use one of {', '.join(ROUTES)}")
+        names, path, model, wire = ROUTES[name]
+        key = next((os.environ[n] for n in names if os.environ.get(n)), "")
+        if PROXY and key:
+            return name, key, PROXY + path, model, wire
+    raise OneClawError(0, "boat's AI proxy has no model credential for this sandbox. Turn it on (`boat ai proxy on`), "
+                          "connect a model key (`boat ai`), then start the sandbox again.")
+
 
 # Content 1Claw reports as trying to steer the agent (rather than merely containing code or commands).
 STEERING = {"prompt_injection", "context_injection", "jailbreak"}
@@ -55,38 +80,59 @@ def request(method, url, body=None, headers=None, timeout=120):
         raise OneClawError(e.code, e.read()[:300].decode(errors="replace")) from None
 
 
-def chat(prompt=None, *, messages=None, system=None, model=None, max_tokens=2000, timeout=300,
-         reasoning_effort=None, provider=None):
-    """One model call through boat's AI proxy (Anthropic Messages shape). Returns the reply text.
+def chat(prompt=None, *, messages=None, system=None, model=None, max_tokens=2000, timeout=300, provider=None,
+         reasoning_effort=None):
+    """One model call through boat's AI proxy. Returns the reply text.
 
-    No model key is in the sandbox: the request carries only boat's placeholder bearer, which boat swaps for the real
-    key at its edge. 1Claw is not in this path — screen untrusted input with `inspect`/`read_untrusted` first.
-
-    `reasoning_effort` and `provider` are accepted for backward compatibility and ignored; the proxy's default model
-    is not a reasoning model, and the provider is chosen on boat's side (`boat ai`)."""
-    if not AI_BASE or not AI_AUTH:
-        raise OneClawError(0, "no boat AI proxy in this sandbox (ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN are unset). "
-                              "Turn it on with `boat ai proxy on`, then start the sandbox again.")
+    No model key is in the sandbox: the request carries boat's placeholder, which boat swaps for the real key on its
+    side. 1Claw is not in this path — screen untrusted input with `inspect`/`read_untrusted` first. The provider is
+    whichever credential boat injected (or `provider=` / ONECLAW_PROVIDER); `model` defaults to ONECLAW_MODEL, then to
+    a small model of that provider. `reasoning_effort` is accepted for compatibility and ignored."""
+    _name, key, url, default_model, wire = model_route(provider)
     msgs = list(messages or [])
     if prompt is not None:
         msgs.append({"role": "user", "content": prompt})
-    body = {"model": model or MODEL, "max_tokens": max_tokens, "messages": msgs}
-    if system:
-        body["system"] = system  # Anthropic Messages API takes system as a top-level field, not a message
-    req = urllib.request.Request(AI_BASE.rstrip("/") + "/v1/messages", method="POST",
-                                 data=json.dumps(body).encode(),
-                                 headers={"content-type": "application/json", "anthropic-version": "2023-06-01",
-                                          "authorization": f"Bearer {AI_AUTH}"})
+    body = {"model": model or os.environ.get("ONECLAW_MODEL") or default_model, "max_tokens": max_tokens}
+    headers = {"content-type": "application/json", "authorization": f"Bearer {key}"}
+    if wire == "anthropic":
+        headers["anthropic-version"] = "2023-06-01"
+        if system:
+            body["system"] = system  # a top-level field in the Messages API, not a message
+    elif system:
+        msgs.insert(0, {"role": "system", "content": system})
+    body["messages"] = msgs
+    req = urllib.request.Request(url, method="POST", data=json.dumps(body).encode(), headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             out = json.loads(r.read())
     except urllib.error.HTTPError as e:
         raise OneClawError(e.code, e.read()[:300].decode(errors="replace")) from None
-    text = "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text")
+    if wire == "anthropic":
+        text = "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text")
+    else:
+        text = (out.get("choices") or [{}])[0].get("message", {}).get("content") or ""
     if not text.strip():
-        raise OneClawError(200, f"the model returned no text (stop_reason={out.get('stop_reason')}); "
-                                f"raise max_tokens (it was {max_tokens})")
+        raise OneClawError(200, f"the model returned no text; raise max_tokens (it was {max_tokens})")
     return text
+
+
+def call(binding, path="/", *, method="GET", query=None, body=None, headers=None, timeout=60):
+    """An HTTP call 1Claw makes for this sandbox through a binding the host set up. The sandbox sends no credential
+    and never sees one: 1Claw adds it on its side and redacts it from what comes back. Returns
+    {"status": int, "headers": {...}, "body": ...}; raises if 1Claw refuses or the call itself fails."""
+    if query:
+        import urllib.parse
+        path += ("&" if "?" in path else "?") + urllib.parse.urlencode(query)
+    params = {"method": method.upper(), "path": path}
+    if body is not None:
+        params["body"] = body
+    if headers:
+        params["headers"] = headers
+    out = request("POST", f"{API}/v1/agents/{AGENT_ID}/execute",
+                  {"binding": binding, "intent_type": "http", "params": params}, timeout=timeout)
+    if out.get("status") != "success":
+        raise OneClawError(502, f"the {binding} call failed: {str(out.get('error'))[:200]}")
+    return out.get("result") or {}
 
 
 INSPECT_MAX = 8000  # characters 1Claw screens per call

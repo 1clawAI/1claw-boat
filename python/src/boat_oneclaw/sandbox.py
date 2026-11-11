@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Settings
-from .identity import SandboxIdentity, create_identity, revoke_identity
+from .identity import Binding, SandboxIdentity, create_identity, revoke_identity
 
 HELPER = Path(__file__).parent / "inside" / "oneclaw_sandbox.py"
 HELPER_DIR = "/home/user/.oneclaw"
@@ -122,8 +122,10 @@ class OneClaw:
     def start(self, *, ttl_seconds: int = 600, token_ttl_seconds: int | None = None, type: str = "default",
               secret_paths: tuple[str, ...] | None = None, name: str | None = None, envs: dict | None = None,
               install_helper: bool = True, memory_enabled: bool = False, memory_namespaces: list[str] | None = None,
-              setup_script: str | None = None) -> Sandbox:
-        """Start a sandbox. Mints a 1Claw child, injects its token as an env var, uploads the in-sandbox helper."""
+              setup_script: str | None = None,
+              bindings: tuple[Binding, ...] | list[Binding] = ()) -> Sandbox:
+        """Start a sandbox. Mints a 1Claw child, injects its token as an env var, uploads the in-sandbox helper.
+        `bindings` are secrets the sandbox may use through 1Claw without ever holding them (see Binding)."""
         from boat_sdk import CreateSandboxRequest, wait_until_ready
 
         s = self.settings
@@ -135,9 +137,9 @@ class OneClaw:
         token_ttl = token_ttl_seconds or min(max(ttl_seconds, 300), 3600)
         identity = create_identity(self.client, s.parent_agent_id, s.vault_id, name=name,
                                    token_ttl_seconds=token_ttl, secret_paths=secret_paths,
-                                   memory_enabled=memory_enabled, memory_namespaces=memory_namespaces)
+                                   memory_enabled=memory_enabled, memory_namespaces=memory_namespaces, bindings=bindings)
         env = {"ONECLAW_TOKEN": identity.token, "ONECLAW_AGENT_ID": identity.agent_id,
-               **{k: os.environ[k] for k in ("ONECLAW_PROVIDER", "ONECLAW_MODEL") if os.environ.get(k)}, **(envs or {})}
+               **{k: os.environ[k] for k in ("ONECLAW_MODEL", "ONECLAW_PROVIDER") if os.environ.get(k)}, **(envs or {})}
         if install_helper:
             env["PYTHONPATH"] = HELPER_DIR + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         sandbox_id = None

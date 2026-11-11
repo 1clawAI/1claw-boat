@@ -49,7 +49,7 @@ export async function mintToken(agentId: string, apiKey: string): Promise<string
 export interface IdentityOptions {
   name?: string;
   tokenTtlSeconds?: number;
-  /** Vault paths the child may use. Shroud needs the model provider's key, hence the default. */
+  /** Vault paths the child may read. None by default: the model key is in boat's AI proxy, not a vault. */
   secretPaths?: string[];
   description?: string;
 }
@@ -65,7 +65,7 @@ export async function createIdentity(client: OneclawHttp, parentAgentId: string,
   try {
     // The token must outlive the sandbox (no edge to refresh it), so set a generous default, capped at 1Claw's hour.
     await call(client, "PATCH", `/v1/agents/${identity.agentId}`, "set the token lifetime", { token_ttl_seconds: opts.tokenTtlSeconds ?? 900 });
-    for (const path of opts.secretPaths ?? ["providers/**"]) {
+    for (const path of opts.secretPaths ?? []) {
       const pol = await call<{ id?: string; policy?: { id: string } }>(client, "POST", `/v1/vaults/${vaultId}/policies`, `grant ${path}`,
         { secret_path_pattern: path, principal_type: "agent", principal_id: identity.agentId, permissions: ["read"] });
       const id = pol.id ?? pol.policy?.id;

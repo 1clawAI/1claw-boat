@@ -25,16 +25,15 @@ con = Console()
 INSIDE = r"""
 import json, os, re, oneclaw_sandbox as oc
 # A "real" model key would be a non-empty provider key that is NOT one of boat's proxy placeholders.
-PLACEHOLDER = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENROUTER_API_KEY"}
-real_keys = sorted(k for k in os.environ
-                   if re.search(r'OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GOOGLE|_API_KEY|SECRET|PASSWORD', k, re.I)
-                   and os.environ[k] and k not in PLACEHOLDER)
+real_keys = sorted(k for k, v in os.environ.items()
+              if re.search(r'OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GOOGLE|CLAUDE|MISTRAL|GROQ|XAI', k, re.I)
+              and v and not k.startswith("ONECLAW_") and not oc.is_placeholder(v) and not v.startswith(("http", "/")))
 try:
     reply = oc.chat("Reply with one short, cheerful sentence about sandboxed AI agents.", max_tokens=400).strip()
 except oc.OneClawError as e:
     reply = f"[chat failed: {e.status} {e.detail[:180]}]"
 print("RESULT " + json.dumps({"real_model_keys": real_keys,
-                              "proxy_mode": bool(os.environ.get("ANTHROPIC_BASE_URL")),
+                              "proxy_mode": bool(os.environ.get("BOAT_AI_PROXY_URL")),
                               "has_oneclaw_token": bool(os.environ.get("ONECLAW_TOKEN")),
                               "reply": reply}))
 """

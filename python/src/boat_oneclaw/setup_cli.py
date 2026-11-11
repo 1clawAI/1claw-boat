@@ -1,96 +1,40 @@
-"""`boat-1claw-setup`: run once. Creates, in your 1Claw account:
+"""`boat-1claw-setup`: run once, after `boat ai proxy on`.
 
-  - a vault holding your model provider's key (Shroud uses it for the sandboxes; they never see it)
-  - a parent agent with strict guardrails. Every sandbox gets a child of it, and a child can never do more than
-    its parent.
+boat's AI proxy keeps the model key out of your sandboxes. This sets up the 1Claw side that covers the rest:
 
-and writes their IDs to .env. Your provider key is read from the environment (OPENROUTER_API_KEY, OPENAI_API_KEY,
-ANTHROPIC_API_KEY, GOOGLE_API_KEY) or asked for without echoing; it is never printed or written to disk here.
+  - a parent agent with strict screening. Every sandbox gets a short-lived child of it, and a child can never do
+    more than its parent.
+  - a vault for the children to be bound to. It can stay empty: no model key goes in it, and a sandbox can read
+    nothing from it unless you grant a path. (Pass --vault-id to reuse one you have.)
 
-With --token-billing there is no provider key at all: 1Claw calls the model on its own account and bills your 1Claw
-organisation per token (turn LLM token billing on in the 1Claw dashboard first). The vault stays empty and the
-sandboxes get no vault access, so there is no model key for a hijacked sandbox to read.
+and writes their IDs to .env. No secret is asked for, printed or stored here.
 
-(Already set up a parent agent and vault for another 1Claw starter? You can reuse those IDs instead of running this.)
+One switch is a person's to flip: to let sandboxes use secrets through 1Claw (`Binding`), enable Execution Intents
+for the parent agent in the 1Claw dashboard. Everything else works without it.
 """
 from __future__ import annotations
 
 import argparse
-import getpass
 import os
 import sys
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 from .config import ConfigError, Settings, load_dotenv
 
 STRICT = {"injection_threshold": 0.5, "context_injection_threshold": 0.5, "sanitization_mode": "block",
           "pii_policy": "redact", "enable_secret_redaction": True}
-PROVIDERS = {"openrouter": "OPENROUTER_API_KEY", "openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY",
-             "google": "GOOGLE_API_KEY"}
-DEFAULT_MODEL = {"openrouter": "deepseek/deepseek-v4.1-flash"}
-TOKEN_BILLING_MODEL = {"openai": "gpt-4o-mini", "google": "gemini-2.5-flash"}
-TOKEN_BILLING_DAILY_BUDGET = 5.0
 
 
-def limits(model: str, any_model: bool, daily_budget: float | None) -> dict:
-    """The spending guardrails, as Shroud settings on the parent agent; every sandbox's agent inherits them."""
-    out: dict = {"allowed_models": None if any_model else [model]}
-    if daily_budget is not None:
-        out["daily_budget_usd"] = daily_budget or None  # 0 removes the budget
-    return out
-
-
-def set_limits(settings: Settings, model: str, any_model: bool, daily_budget: float | None) -> None:
-    client = settings.oneclaw_client()
-    r = client.agents.get(settings.parent_agent_id)
-    if r.error:
-        sys.exit(f"Could not read the parent agent ({r.meta.status}): {r.error.message}")
-    current = (r.data.get("agent") or r.data).get("shroud_config") or {}
-    merged = {k: v for k, v in current.items() if v is not None} | limits(model, any_model, daily_budget)
-    u = client.agents.update(settings.parent_agent_id, shroud_config={k: v for k, v in merged.items() if v is not None})
-    if u.error:
-        sys.exit(f"Could not update the parent agent ({u.meta.status}): {u.error.message}")
-    print(f"✓ Sandboxes may call {'any model' if any_model else model}"
-          + (f", up to ${merged['daily_budget_usd']:g} a day each" if merged.get("daily_budget_usd") else ", with no daily budget")
-          + ". New sandboxes get this; running ones keep what they started with.")
-
-
-def check_token_billing(client) -> None:
-    r = client.billing.llm_token_billing()
-    if r.error:
-        sys.exit(f"Could not read the 1Claw LLM token billing status ({r.meta.status}): {r.error.message}")
-    if not (r.data.get("enabled") and r.data.get("inference_allowed")):
-        sys.exit("1Claw LLM token billing is not on for this organisation. Turn it on in the 1Claw dashboard (Billing), "
-                 "or run setup without --token-billing to use your own provider key.")
-
-
-def check_key(provider: str, key: str) -> None:
-    """Catch a mistyped or revoked key before it is stored. Only OpenRouter has a cheap check here; for other
-    providers, boat-1claw-verify makes a real model call."""
-    if provider != "openrouter":
-        return
-    req = urllib.request.Request("https://openrouter.ai/api/v1/key", headers={"Authorization": f"Bearer {key}"})
+def proxy_state(settings: Settings) -> bool | None:
+    """Whether boat's AI proxy is on for this account; None if this boat key may not read that."""
     try:
-        urllib.request.urlopen(req, timeout=20).close()
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
-            sys.exit(f"OpenRouter does not accept that key ({e.code}). Check it at https://openrouter.ai/settings/keys "
-                     "and paste it again: the prompt does not echo, so a partial paste is easy to miss.")
-    except OSError:
-        pass  # OpenRouter unreachable from here: boat-1claw-verify will still catch a bad key
-
-
-def update_key(settings: Settings, provider: str, env_file: str) -> None:
-    key = os.environ.get(PROVIDERS[provider]) or getpass.getpass(f"new {provider} API key (not echoed): ").strip()
-    if not key:
-        sys.exit("No provider key given.")
-    check_key(provider, key)
-    r = settings.oneclaw_client().secrets.set(settings.vault_id, f"providers/{provider}/api-key", key, type="api_key")
-    if r.error:
-        sys.exit(f"Could not store the key ({r.meta.status}): {r.error.message}")
-    print(f"✓ Stored the new {provider} key in vault {settings.vault_id}. Next: boat-1claw-verify")
+        from boat_sdk import ApiClient, Configuration
+        from boat_sdk.api.boat_api import BoatApi
+        r = BoatApi(ApiClient(Configuration(host=settings.boat_api_base, access_token=settings.boat_api_key))).get_ai_proxy()
+        r = getattr(r, "actual_instance", r)
+        return bool(getattr(r, "enabled", None)) if getattr(r, "enabled", None) is not None else None
+    except Exception:  # noqa: BLE001  a scoped key that cannot read the setting is not a setup failure
+        return None
 
 
 def write_env(path: Path, values: dict[str, str]) -> None:
@@ -107,63 +51,19 @@ def write_env(path: Path, values: dict[str, str]) -> None:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="boat-1claw-setup", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--provider", choices=sorted(PROVIDERS),
-                    help="the model provider Shroud calls (default: openrouter, or openai with --token-billing)")
-    ap.add_argument("--model", help="the model the sandboxes call (default for openrouter: deepseek/deepseek-v4.1-flash; "
-                                    "with --token-billing, openai: gpt-4o-mini, google: gemini-2.5-flash)")
-    ap.add_argument("--token-billing", action="store_true",
-                    help="no provider key: 1Claw calls the model and bills your 1Claw organisation per token")
-    ap.add_argument("--name", default="boat-sandboxes", help="name for the vault and the parent agent")
+    ap.add_argument("--name", default="boat-sandboxes", help="name for the parent agent (and the vault, if one is created)")
+    ap.add_argument("--vault-id", help="bind sandboxes to this existing vault instead of creating an empty one")
+    ap.add_argument("--model", help="the model sandboxes call through boat's proxy (default: a small model of whichever provider boat has)")
     ap.add_argument("--env-file", default=".env")
-    ap.add_argument("--update-key", action="store_true",
-                    help="replace the provider key in the vault this .env already names (nothing else changes)")
-    ap.add_argument("--daily-budget", type=float, metavar="USD",
-                    help=f"most a sandbox may spend on model calls per day (default: {TOKEN_BILLING_DAILY_BUDGET:g} under "
-                         "--token-billing, none otherwise; 0 removes it)")
-    ap.add_argument("--any-model", action="store_true",
-                    help="let sandboxes call any model (default: only the model chosen here)")
-    ap.add_argument("--set-limits", action="store_true",
-                    help="apply --model / --any-model / --daily-budget to the parent agent this .env already names")
     args = ap.parse_args(argv)
 
-    if args.set_limits:
-        load_dotenv(args.env_file)
-        try:
-            settings = Settings.from_env()
-        except ConfigError as e:
-            sys.exit(str(e))
-        model = args.model or os.environ.get("ONECLAW_MODEL")
-        if not model and not args.any_model:
-            sys.exit("Pass --model (or set ONECLAW_MODEL) for the model sandboxes may call, or --any-model.")
-        return set_limits(settings, model, args.any_model, args.daily_budget)
-
-    if args.update_key:
-        load_dotenv(args.env_file)
-        try:
-            settings = Settings.from_env()
-        except ConfigError as e:
-            sys.exit(str(e))
-        if settings.token_billing:
-            sys.exit(f"{args.env_file} uses 1Claw token billing (ONECLAW_BILLING=token): there is no provider key to replace.")
-        return update_key(settings, os.environ.get("ONECLAW_PROVIDER") or args.provider or "openrouter", args.env_file)
-
-    if args.token_billing:
-        args.provider = args.provider or "openai"
-        if args.provider == "openrouter":
-            sys.exit("OpenRouter is not available under 1Claw token billing. Use --provider openai or google, "
-                     "or drop --token-billing to use your own OpenRouter key.")
-    args.provider = args.provider or "openrouter"
-    model = args.model or (TOKEN_BILLING_MODEL if args.token_billing else DEFAULT_MODEL).get(args.provider)
-    if not model:
-        sys.exit(f"Pass --model with a {args.provider} model name your account can use (for example the one your app uses today).")
     load_dotenv(args.env_file)
     try:
         settings = Settings.from_env(require_parent=False)
     except ConfigError as e:
         sys.exit(str(e))
     if settings.parent_agent_id and settings.vault_id:
-        sys.exit(f"{args.env_file} already names a parent agent and vault. To replace the provider key, run "
-                 "`boat-1claw-setup --update-key`; to start over, remove those two lines.")
+        sys.exit(f"{args.env_file} already names a parent agent and vault. To start over, remove those two lines.")
 
     from rich.console import Console
     from rich.panel import Panel
@@ -172,22 +72,20 @@ def main(argv=None) -> None:
     from .brand import DIM, print_banner
 
     con = Console()
-    client = settings.oneclaw_client()
-    if args.token_billing:
-        print_banner(con, subtitle="boat-1claw-setup · 1Claw token billing: no model key anywhere, and the parent agent")
-        check_token_billing(client)
-        key = None
-    else:
-        print_banner(con, subtitle="boat-1claw-setup · a vault for your model key, and the parent agent every sandbox comes from")
-        key = os.environ.get(PROVIDERS[args.provider]) or getpass.getpass(f"  {args.provider} API key (not echoed): ").strip()
-        if not key:
-            sys.exit("No provider key given.")
-        with con.status(f"  Checking the key with {args.provider}…", spinner="dots"):
-            check_key(args.provider, key)
-    made = {}
+    print_banner(con, subtitle="boat-1claw-setup · an identity for every sandbox")
 
     def done(what, detail=""):
         con.print(Text.assemble(("  ✓  ", "bold green"), (what, ""), (f"  {detail}" if detail else "", DIM)))
+
+    proxy = proxy_state(settings)
+    if proxy is False:
+        sys.exit("boat's AI proxy is off, so sandboxes would be started with your real model keys in them.\n"
+                 "Turn it on first:  boat ai proxy on")
+    done("boat's AI proxy is on" if proxy else "Assuming boat's AI proxy is on",
+         "sandboxes get a placeholder, not your model key" if proxy else "this boat key cannot read the setting: check with `boat ai proxy`")
+
+    client = settings.oneclaw_client()
+    made = {}
 
     def ok(resp, what):
         if resp.error:
@@ -195,34 +93,29 @@ def main(argv=None) -> None:
                 client.agents.delete(made["parent"])
             if made.get("vault"):
                 client.vaults.delete(made["vault"])
-            sys.exit(f"Could not {what} ({resp.meta.status}): {resp.error.message}" + (" Nothing was left behind." if made else ""))
+            sys.exit(f"Could not {what} ({resp.meta.status}): {resp.error.message}" + (" Nothing was left behind." if made else "")
+                     + (" Reuse a vault you have with --vault-id." if "limit" in str(resp.error.message).lower() else ""))
         return resp.data or {}
 
-    vault = ok(client.vaults.create(name=f"{args.name}-vault", description="Secrets for boat sandboxes (used through 1Claw)"), "create the vault")
-    made["vault"] = vault_id = vault.get("id") or (vault.get("vault") or {}).get("id")
-    done(f"Created vault {args.name}-vault", vault_id + (" · empty: 1Claw token billing needs no model key" if not key else ""))
-    if key:
-        ok(client.secrets.set(vault_id, f"providers/{args.provider}/api-key", key, type="api_key"), "store the provider key")
-        done(f"Stored your {args.provider} key in it", f"providers/{args.provider}/api-key · never printed, never on disk here")
-    budget = args.daily_budget if args.daily_budget is not None else (TOKEN_BILLING_DAILY_BUDGET if args.token_billing else None)
-    guardrails = {k: v for k, v in limits(model, args.any_model, budget).items() if v is not None}
+    if args.vault_id:
+        vault_id = args.vault_id
+        done("Using your vault", vault_id)
+    else:
+        vault = ok(client.vaults.create(name=f"{args.name}-vault", description="Bound to boat sandboxes; holds no model key"), "create the vault")
+        made["vault"] = vault_id = vault.get("id") or (vault.get("vault") or {}).get("id")
+        done(f"Created vault {args.name}-vault", f"{vault_id} · empty")
     parent = ok(client.agents.create(name=f"{args.name}-parent", description="Parent of one short-lived child agent per boat sandbox",
-                                     shroud_enabled=True, shroud_config=STRICT | guardrails, vault_ids=[vault_id]), "create the parent agent")
+                                     shroud_enabled=True, shroud_config=STRICT, intents_api_enabled=True, vault_ids=[vault_id]),
+                "create the parent agent")
     made["parent"] = parent_id = (parent.get("agent") or parent)["id"]
     ok(client.agents.update(parent_id, memory_enabled=True), "turn on agent memory")
     done(f"Created parent agent {args.name}-parent", f"{parent_id} · strict screening, memory on")
-    done(f"Sandboxes may call {'any model' if args.any_model else model}",
-         f"up to ${budget:g} a day each" if budget else "no daily budget (add one with --set-limits --daily-budget USD)")
-    if key:
-        ok(client.policies.create(vault_id, principal_type="agent", principal_id=parent_id, secret_path_pattern="providers/**",
-                                  permissions=["read"]), "let the parent use the provider key")
-        done("Let it use the provider key through 1Claw", "vault policy on providers/**")
-    values = {"ONECLAW_PARENT_AGENT_ID": parent_id, "ONECLAW_VAULT_ID": vault_id, "ONECLAW_PROVIDER": args.provider, "ONECLAW_MODEL": model}
-    if not key:
-        values["ONECLAW_BILLING"] = "token"
-    write_env(Path(args.env_file), values)
-    done(f"Wrote the IDs to {args.env_file}", f"provider {args.provider} · model {model}" + (" · 1Claw token billing" if not key else ""))
+    write_env(Path(args.env_file), {"ONECLAW_PARENT_AGENT_ID": parent_id, "ONECLAW_VAULT_ID": vault_id,
+                                    **({"ONECLAW_MODEL": args.model} if args.model else {})})
+    done(f"Wrote the IDs to {args.env_file}", "model calls go through boat's proxy")
     con.print()
+    con.print(Text.assemble(("  One switch is yours: ", "bold"), ("to use secrets through 1Claw (Binding), enable ", DIM),
+                            ("Execution Intents", "bold"), (f" for {args.name}-parent in the 1Claw dashboard.", DIM)))
     con.print(Panel(Text.assemble(("Ready. ", "bold green"), ("Next:  ", DIM), ("boat-1claw-verify", "bold"),
                                   ("   then   ", DIM), ("python examples/01_hello.py", "bold")),
                     border_style="green", expand=False, padding=(0, 2)))

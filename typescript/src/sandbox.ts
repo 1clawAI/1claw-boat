@@ -11,7 +11,7 @@
  *
  * boat sandboxes have open outbound internet and no per-sandbox egress control, so the 1Claw token rides inside the
  * sandbox (an env var) rather than being added at the network layer. It is short-lived, scoped and revocable, and
- * Shroud still holds the model-provider key, so there is no long-lived model key in the sandbox.
+ * boat's AI proxy holds the model key, so there is no model key in the sandbox; 1Claw screens input and is the identity.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -35,7 +35,7 @@ export interface SandboxOptions {
   /** 1Claw token lifetime; defaults to cover the sandbox (there is no edge to refresh it), capped at 3600. */
   tokenTtlSeconds?: number;
   type?: "small" | "default" | "large" | "xlarge";
-  /** Vault paths the child may read. Defaults to providers/**, or to none under 1Claw token billing. */
+  /** Vault paths the child may read. None by default. */
   secretPaths?: string[];
   name?: string;
   envs?: Record<string, string>;
@@ -95,7 +95,7 @@ export class OneClaw {
   async start(opts: SandboxOptions = {}): Promise<Sandbox> {
     const s = this.settings;
     const ttlSeconds = opts.ttlSeconds ?? 600;
-    const secretPaths = opts.secretPaths ?? (s.tokenBilling ? [] : ["providers/**"]);
+    const secretPaths = opts.secretPaths ?? [];
     const tokenTtl = opts.tokenTtlSeconds ?? Math.min(Math.max(ttlSeconds, 300), 3600);
     const identity = await createIdentity(this.client, s.parentAgentId!, s.vaultId!, { name: opts.name, tokenTtlSeconds: tokenTtl, secretPaths });
     const env: Record<string, string> = { ONECLAW_TOKEN: identity.token, ONECLAW_AGENT_ID: identity.agentId };
