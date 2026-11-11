@@ -42,7 +42,7 @@ def test_from_env_needs_parent_and_vault(tmp_path, monkeypatch):
     monkeypatch.setenv("ONECLAW_API_KEY", "1ck_test")
     for k in ("ONECLAW_PARENT_AGENT_ID", "ONECLAW_VAULT_ID", "ONECLAW_ENV_FILE"):
         monkeypatch.delenv(k, raising=False)
-    with pytest.raises(config.ConfigError, match="boat-1claw-setup"):
+    with pytest.raises(config.ConfigError, match="boat-1claw setup"):
         config.Settings.from_env()
 
 
