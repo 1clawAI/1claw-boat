@@ -16,6 +16,11 @@ def jwt(exp: float) -> str:
     return f"x.{payload}.y"
 
 
+@pytest.fixture(autouse=True)
+def _no_user_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "USER_ENV", tmp_path / "no-user-config" / "env")  # never the developer's own
+
+
 # ── config ──────────────────────────────────────────────────────────────────────────────────────
 
 def test_find_and_load_dotenv(tmp_path, monkeypatch):
@@ -32,7 +37,11 @@ def test_from_env_requires_boat_key(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # no .env here
     for k in ("BOAT_API_KEY", "ONECLAW_API_KEY", "ONECLAW_PARENT_AGENT_ID", "ONECLAW_VAULT_ID", "ONECLAW_ENV_FILE"):
         monkeypatch.delenv(k, raising=False)
-    with pytest.raises(config.ConfigError, match="BOAT_API_KEY"):
+    monkeypatch.setattr(config.shutil, "which", lambda name: None)
+    with pytest.raises(config.ConfigError, match="boat login"):
+        config.Settings.from_env()
+    monkeypatch.setattr(config.shutil, "which", lambda name: "/usr/bin/boat")  # signed in to boat: no boat key needed
+    with pytest.raises(config.ConfigError, match="ONECLAW_API_KEY"):
         config.Settings.from_env()
 
 
@@ -158,7 +167,7 @@ class FakeBoat:
 def _make_oc(monkeypatch):
     s = config.Settings("boat_test", config.BOAT_API_BASE, "1ck_test", None, "parent", "vault")
     monkeypatch.setattr(config.Settings, "oneclaw_client", lambda self: FakeClient())
-    oc = OneClaw(s)
+    oc = OneClaw(s, cli=False)
     oc.boat = FakeBoat()
     monkeypatch.setattr(identity, "mint_token", lambda a, k: jwt(time.time() + 900))
     import boat_sdk
@@ -416,3 +425,92 @@ def test_up_reads_the_secret_from_a_variable_and_down_revokes(tmp_path, monkeypa
     monkeypatch.delenv("STRIPE_KEY")
     assert cli.main(["up", "--bind", "payments=https://api.stripe.com@STRIPE_KEY"]) == 1  # no secret, nothing started
     assert cli.main(["up", "--bind", "nonsense"]) == 1
+
+
+FAKE_BOAT = """#!/bin/sh
+echo "$@" >> "$BOAT_LOG"
+case "$1" in
+  new) for a in "$@"; do case "$a" in .oneclaw/*=*) cp "${a#*=}" "$BOAT_FILES/$(basename "${a%%=*}")";; esac; done
+       echo '{"event":"created","id":"bx_cli"}'; echo '{"event":"ready","id":"bx_cli","state":"idle"}';;
+  exec) echo '{"exitCode":0,"stdout":"out","stderr":""}';;
+  stop) echo '{"success":true}';;
+  ai) echo '{"enabled":true}';;
+esac
+"""
+
+
+def _fake_boat(tmp_path, monkeypatch):
+    bindir, files = tmp_path / "bin", tmp_path / "files"
+    bindir.mkdir()
+    files.mkdir()
+    (bindir / "boat").write_text(FAKE_BOAT)
+    (bindir / "boat").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}:/usr/bin:/bin")
+    monkeypatch.setenv("BOAT_LOG", str(tmp_path / "boat.log"))
+    monkeypatch.setenv("BOAT_FILES", str(files))
+    monkeypatch.delenv("BOAT_API_KEY", raising=False)
+    monkeypatch.setattr(config.Settings, "oneclaw_client", lambda self: FakeClient())
+    monkeypatch.setattr(identity, "mint_token", lambda a, k: jwt(time.time() + 900))
+    return tmp_path / "boat.log", files
+
+
+def test_new_needs_only_the_boat_login_and_passes_boat_flags_through(tmp_path, monkeypatch, capsys):
+    from boat_oneclaw import cli
+    log, files = _fake_boat(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "STATE", tmp_path / "state.json")
+    for k, v in {"ONECLAW_API_KEY": "1ck_test", "ONECLAW_PARENT_AGENT_ID": "parent", "ONECLAW_VAULT_ID": "vault", "STRIPE_KEY": "sk_secret"}.items():
+        monkeypatch.setenv(k, v)
+    assert cli.main(["new", "--environment", "work", "--no-env", "--type", "small", "--host", "3000",
+                     "--bind", "payments=https://api.stripe.com@STRIPE_KEY"]) == 0
+    create = log.read_text().splitlines()[0]
+    assert create.startswith("new --json --environment work --no-env --type small --host 3000 --ttl 3600")  # boat's own flags, untouched
+    assert "PAYMENTS_BASE_URL=http://127.0.0.1:8377/payments" in create and "ONECLAW_TOKEN=" in create
+    assert "sk_secret" not in log.read_text()  # the secret went to 1Claw, never to boat
+    assert sorted(f.name for f in files.iterdir()) == ["AGENTS.md", "oc", "oneclaw_sandbox.py"]
+    assert "oc call payments" in (files / "AGENTS.md").read_text()
+    assert "bx_cli" in capsys.readouterr().out
+    assert cli.main(["down", "bx_cli"]) == 0 and log.read_text().splitlines()[-1] == "stop --json bx_cli"
+
+
+def test_new_count_gives_every_sandbox_its_own_identity(tmp_path, monkeypatch, capsys):
+    from boat_oneclaw import cli
+    _fake_boat(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "STATE", tmp_path / "state.json")
+    for k, v in {"ONECLAW_API_KEY": "1ck_test", "ONECLAW_PARENT_AGENT_ID": "parent", "ONECLAW_VAULT_ID": "vault"}.items():
+        monkeypatch.setenv(k, v)
+    made = []
+    monkeypatch.setattr(cli.OneClaw, "start", lambda self, **kw: made.append(kw) or type("S", (), {
+        "id": f"bx_{len(made)}", "oneclaw": SandboxIdentity(f"agent-{len(made)}", kw["name"], "vault", token="t", api_key="k")})())
+    assert cli.main(["new", "--count", "3", "--name", "crew", "--json"]) == 0
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert sorted(r["agent"] for r in rows) == ["crew-1", "crew-2", "crew-3"] and len({r["id"] for r in rows}) == 3
+    assert all("--json" not in kw["boat_args"] and "--count" not in kw["boat_args"] for kw in made)
+
+
+def test_setup_writes_to_the_user_config_when_there_is_no_dotenv(tmp_path, monkeypatch):
+    from boat_oneclaw import setup_cli
+    _setup_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(setup_cli, "USER_ENV", tmp_path / "cfg" / "env")
+    monkeypatch.setattr(config.Settings, "oneclaw_client", lambda self: _setup_client({}))
+    monkeypatch.setattr(setup_cli, "proxy_state", lambda s: True)
+    setup_cli.main([])
+    assert "ONECLAW_PARENT_AGENT_ID=parent-9" in (tmp_path / "cfg" / "env").read_text()
+
+
+def test_demo_turns_boat_prompt_events_into_a_pane(tmp_path, monkeypatch):
+    from boat_oneclaw import demo
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    events = [{"data": {"data": {"content": "", "tools": [{"use": {"id": "t1", "name": "Bash", "input": {"command": "oc call payments /get"}}}]}}},
+              {"data": {"data": {"content": "", "tools": [{"use": {"id": "t1", "name": "Bash", "input": {"command": "oc call payments /get"}}}]}}},
+              {"data": {"data": {"content": "I didn't use a key.", "is_streaming": True}}},
+              {"data": {"data": {"prompt": "…", "status": "finished"}}}]
+    (bindir / "boat").write_text("#!/bin/sh\ncat <<'JSON'\n" + "\n".join(json.dumps(e) for e in events) + "\nnot json\nJSON\n")
+    (bindir / "boat").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}:/usr/bin:/bin")
+    pane = demo.Pane("biller", "task", sbx=type("S", (), {"id": "bx_1"})())
+    demo._prompt(pane)
+    assert pane.lines == ["$ oc call payments /get"] and pane.answer == "I didn't use a key." and pane.state == "done"
+    assert set(demo.JOBS) == {"biller", "auditor", "reader", "intruder"}
