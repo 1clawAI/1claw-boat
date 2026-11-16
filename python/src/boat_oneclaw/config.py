@@ -1,19 +1,22 @@
-"""Where the starter finds its settings: the environment, then a .env file in the working directory.
+"""Where the starter finds its settings.
 
-  BOAT_API_KEY              from `boat api-key create <name> --preset ci` (https://boat.dev)
-  BOAT_API_BASE             the Boat API base URL (default https://boat.dev/api/v1)
+boat: nothing to configure. If you can run `boat new`, the starter can: it drives the `boat` command with the login you
+already have. Only where there is no `boat` command (CI, a server) does it use BOAT_API_KEY and boat's SDK instead.
+
+1Claw:
   ONECLAW_API_KEY           a 1Claw user API key (1ck_...), or leave it out to use a `1claw login` session
   ONECLAW_PARENT_AGENT_ID   written by `boat-1claw setup`
   ONECLAW_VAULT_ID          written by `boat-1claw setup`
 
-The .env is the one named by ONECLAW_ENV_FILE (or passed as `env_file`), else the nearest .env found by walking up from
-the working directory: a single .env at the repository root serves python/, typescript/ and your own projects in it.
+These are read from the environment, then the .env named by ONECLAW_ENV_FILE (or the nearest .env walking up from the
+working directory), then ~/.config/boat-1claw/env, which is where `boat-1claw setup` writes when there is no .env.
 """
 from __future__ import annotations
 
 import base64
 import json
 import os
+import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +25,7 @@ API = "https://api.1claw.co"
 SHROUD = "https://shroud.1claw.co"
 BOAT_API_BASE = "https://boat.dev/api/v1"
 CLI_CONFIG = Path.home() / ".config/1claw/config.json"
+USER_ENV = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "boat-1claw" / "env"
 
 
 class ConfigError(RuntimeError):
@@ -70,7 +74,7 @@ def cli_session_token() -> str | None:
 
 @dataclass
 class Settings:
-    boat_api_key: str
+    boat_api_key: str | None
     boat_api_base: str
     oneclaw_api_key: str | None
     oneclaw_token: str | None
@@ -88,10 +92,11 @@ class Settings:
             found = find_dotenv()
             if found:
                 load_dotenv(found)
-        boat = os.environ.get("BOAT_API_KEY")
-        if not boat:
-            raise ConfigError("Set BOAT_API_KEY — run `boat api-key create boat-1claw --preset ci` and put the "
-                              "printed key in the environment or in .env.")
+        load_dotenv(USER_ENV)
+        boat = os.environ.get("BOAT_API_KEY") or None
+        if not boat and not shutil.which("boat"):
+            raise ConfigError("No `boat` command found. Install it and sign in (`boat login`), the same as for "
+                              "`boat new`. Where there is no CLI, set BOAT_API_KEY instead.")
         api_key = os.environ.get("ONECLAW_API_KEY") or None
         token = None if api_key else cli_session_token()
         if not (api_key or token):
@@ -100,8 +105,7 @@ class Settings:
         s = cls(boat, os.environ.get("BOAT_API_BASE", BOAT_API_BASE), api_key, token,
                 os.environ.get("ONECLAW_PARENT_AGENT_ID"), os.environ.get("ONECLAW_VAULT_ID"))
         if require_parent and not (s.parent_agent_id and s.vault_id):
-            raise ConfigError("Run `boat-1claw setup` once: it creates the parent agent and vault and writes "
-                              "ONECLAW_PARENT_AGENT_ID and ONECLAW_VAULT_ID to .env.")
+            raise ConfigError("Run `boat-1claw setup` once: it creates the parent agent your sandboxes are children of.")
         return s
 
     def oneclaw_client(self):

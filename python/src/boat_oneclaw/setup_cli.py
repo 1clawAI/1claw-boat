@@ -7,7 +7,8 @@ boat's AI proxy keeps the model key out of your sandboxes. This sets up the 1Cla
   - a vault for the children to be bound to. It can stay empty: no model key goes in it, and a sandbox can read
     nothing from it unless you grant a path. (Pass --vault-id to reuse one you have.)
 
-and writes their IDs to .env. No secret is asked for, printed or stored here.
+and writes their IDs to the nearest .env, or to ~/.config/boat-1claw/env if there is none. It uses your boat login and
+your 1Claw login (`npx -y @1claw/cli@latest login`, or ONECLAW_API_KEY). No secret is asked for, printed or stored.
 
 One switch is a person's to flip: to let sandboxes use secrets through 1Claw (`Binding`), enable Execution Intents
 for the parent agent in the 1Claw dashboard. Everything else works without it.
@@ -19,7 +20,7 @@ import os
 import sys
 from pathlib import Path
 
-from .config import ConfigError, Settings, load_dotenv
+from .config import USER_ENV, ConfigError, Settings, find_dotenv, load_dotenv
 
 STRICT = {"injection_threshold": 0.5, "context_injection_threshold": 0.5, "sanitization_mode": "block",
           "pii_policy": "redact", "enable_secret_redaction": True}
@@ -27,6 +28,9 @@ STRICT = {"injection_threshold": 0.5, "context_injection_threshold": 0.5, "sanit
 
 def proxy_state(settings: Settings) -> bool | None:
     """Whether boat's AI proxy is on for this account; None if this boat key may not read that."""
+    if not settings.boat_api_key:
+        from .sandbox import BoatCli
+        return BoatCli().ai_proxy()
     try:
         from boat_sdk import ApiClient, Configuration
         from boat_sdk.api.boat_api import BoatApi
@@ -41,6 +45,7 @@ def write_env(path: Path, values: dict[str, str]) -> None:
     lines = path.read_text().splitlines() if path.exists() else []
     lines = [ln for ln in lines if ln.split("=", 1)[0].strip() not in values]
     lines += [f"{k}={v}" for k, v in values.items()]
+    path.parent.mkdir(parents=True, exist_ok=True)
     old = os.umask(0o077)
     try:
         path.write_text("\n".join(lines) + "\n")
@@ -54,9 +59,10 @@ def main(argv=None) -> None:
     ap.add_argument("--name", default="boat-sandboxes", help="name for the parent agent (and the vault, if one is created)")
     ap.add_argument("--vault-id", help="bind sandboxes to this existing vault instead of creating an empty one")
     ap.add_argument("--model", help="the model sandboxes call through boat's proxy (default: a small model of whichever provider boat has)")
-    ap.add_argument("--env-file", default=".env")
+    ap.add_argument("--env-file", help="where to write the two IDs (default: the nearest .env, else ~/.config/boat-1claw/env)")
     args = ap.parse_args(argv)
 
+    args.env_file = args.env_file or str(find_dotenv() or USER_ENV)
     load_dotenv(args.env_file)
     try:
         settings = Settings.from_env(require_parent=False)
@@ -117,7 +123,7 @@ def main(argv=None) -> None:
     con.print(Text.assemble(("  One switch is yours: ", "bold"), ("to use secrets through 1Claw (Binding), enable ", DIM),
                             ("Execution Intents", "bold"), (f" for {args.name}-parent in the 1Claw dashboard.", DIM)))
     con.print(Panel(Text.assemble(("Ready. ", "bold green"), ("Next:  ", DIM), ("boat-1claw verify", "bold"),
-                                  ("   then   ", DIM), ("boat-1claw up", "bold")),
+                                  ("   then   ", DIM), ("boat-1claw new", "bold")),
                     border_style="green", expand=False, padding=(0, 2)))
 
 
