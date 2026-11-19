@@ -67,7 +67,7 @@ def cli_session_token() -> str | None:
     try:
         token = json.loads(CLI_CONFIG.read_text())["auth"]["token"]
         exp = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))["exp"]
-    except (OSError, KeyError, ValueError, IndexError):
+    except (OSError, KeyError, ValueError, IndexError, TypeError, AttributeError):  # TypeError: a logged-out CLI stores "auth": null
         return None
     return token if exp > time.time() + 120 else None
 

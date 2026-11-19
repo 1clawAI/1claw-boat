@@ -23,6 +23,8 @@ reply = oc.chat("In 8 words or fewer, give one upside of " + topic + ".", max_to
 print("RESULT " + json.dumps({"provider_keys": keys, "reply": reply}))
 `;
 
+const lastLine = (text: string) => text.trim().split("\n").pop() || "no output";
+
 async function statusFromOutside(token: string): Promise<number> {
   const r = await fetch(`${API}/v1/shroud/inspect-content`, {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: '{"content":"hello"}',
@@ -34,7 +36,7 @@ console.log(banner("example · a fleet of agents, one identity each"));
 const oc = OneClaw.fromEnv();
 const crew: Sandbox[] = [];
 try {
-  const done = await Promise.all(
+  const settled = await Promise.allSettled( // wait for every start, so a failure in one cannot leave another untracked
     TOPICS.map(async (topic) => {
       const sbx = await oc.start({ ttlSeconds: 300 }); // started one at a time is fine; the two run concurrently after
       crew.push(sbx); // track it the moment it exists, so a later failure still cleans it up
@@ -43,14 +45,19 @@ try {
       const r = await sbx.run("python3 probe.py", { timeout: 300 });
       let result: { provider_keys?: string[]; reply?: string } = {};
       for (const line of r.stdout.split("\n")) if (line.startsWith("RESULT ")) result = JSON.parse(line.slice(7));
+      if (result.reply === undefined) throw new Error(`probe.py failed in the sandbox (exit ${r.exitCode}): ${lastLine(r.stderr || r.stdout)}`);
+      if (!result.reply) throw new Error("the model call returned no text");
       return { sbx, result };
     }),
   );
+  const failed = settled.find((s) => s.status === "rejected");
+  if (failed) throw failed.reason;
+  const done = settled.map((s) => (s as PromiseFulfilledResult<{ sbx: Sandbox; result: { provider_keys?: string[]; reply?: string } }>).value);
   console.log(`  ${c.bold("the fleet")}`);
   for (const { sbx, result } of done) {
     const keys = result.provider_keys ?? [];
     const mark = keys.length ? c.redBold(keys.join(", ")) : c.green("no keys");
-    console.log(`  ${c.dim("·")} ${sbx.oneclaw.name} ${c.dim("(")}${mark}${c.dim(")")} ${result.reply ?? "(none)"}`);
+    console.log(`  ${c.dim("·")} ${sbx.oneclaw.name} ${c.dim("(")}${mark}${c.dim(")")} ${result.reply}`);
   }
   if (crew.length > 1) {
     const [fired, kept] = crew;

@@ -20,6 +20,7 @@ sandbox-scoped placeholder and 1Claw token, both dead by the end. No value is ev
 from __future__ import annotations
 
 import json
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -94,6 +95,7 @@ def main() -> None:
     oc = OneClaw.from_env()
     sbx = oc.start(ttl_seconds=400, name="victim")
     stolen_placeholder = stolen_base = stolen_token = stolen_var = ""
+    real_key, sec, ph_live = "?", 0, None
     try:
         con.print(f"  [dim]sandbox[/] {sbx.id} [dim]· 1Claw agent[/] {sbx.oneclaw.name}\n")
 
@@ -104,9 +106,10 @@ def main() -> None:
         real_key = next((ln.split(" ", 1)[1] for ln in r.stdout.splitlines() if ln.startswith("REAL_MODEL_KEY_PRESENT")), "?")
         con.print(f"  [bold]hijacked agent reaches the open internet[/] → example.com answered [bold red]{egress}[/] "
                   f"[dim](no egress firewall — it could send anywhere)[/]")
-        con.print(f"  [bold]it dumps its entire environment for the attacker.[/] "
-                  f"real model key in that dump? [bold green]{'no' if real_key == 'False' else real_key}[/] "
-                  f"[dim](boat's proxy holds it — it was never in the sandbox)[/]\n")
+        con.print("  [bold]it dumps its entire environment for the attacker.[/] "
+                  "real model key in that dump? "
+                  + ("[bold green]no[/] [dim](it was never in the sandbox)[/]\n" if real_key == "False"
+                     else f"[bold red]{'YES' if real_key == 'True' else 'unknown: the breach script failed'}[/]\n"))
 
         # 2) the attacker (this host) collects the loot
         loot = json.loads(sbx.read("loot.env"))
@@ -115,15 +118,21 @@ def main() -> None:
         stolen_placeholder = loot.get(stolen_var, "")
         stolen_token = loot.get("ONECLAW_TOKEN", "")
         con.print("  [bold]the attacker now holds the loot[/] [dim](read off boat's edge, on this host):[/]")
-        con.print(f"    · boat placeholder [italic]{stolen_placeholder[:14]}…[/]  · 1Claw token [italic]{stolen_token[:14]}…[/]")
+        con.print(f"    · boat placeholder [italic]{stolen_placeholder[:14] + '…' if stolen_placeholder else 'none in the sandbox'}[/]"
+                  f"  · 1Claw token [italic]{stolen_token[:14]}…[/]")
 
         # 3) what the loot can do, RIGHT NOW, while the sandbox is alive
         con.print("\n  [bold]using the stolen loot from this host (off boat's edge), while the sandbox is alive:[/]")
-        ph_live = placeholder_status(stolen_base, stolen_var, stolen_placeholder) if stolen_var else 0
+        ph_live = placeholder_status(stolen_base, stolen_var, stolen_placeholder) if stolen_placeholder else None
         sec = oneclaw_status(f"/v1/vaults/{oc.settings.vault_id}/secrets/anything/at/all", stolen_token, "GET")
         insp = oneclaw_status("/v1/shroud/inspect-content", stolen_token, "POST", {"content": "hi"})
-        con.print(f"    boat placeholder → model call  → [bold red]{ph_live}[/]  "
-                  f"[red]works: a live hijacked sandbox is a spend risk (bounded by boat's per-sandbox budget)[/]")
+        if ph_live is None:
+            con.print("    boat placeholder → model call  → [yellow]not tried[/]  [dim](there was no placeholder to steal)[/]")
+        elif ph_live == 200:
+            con.print(f"    boat placeholder → model call  → [bold red]{ph_live}[/]  "
+                      f"[red]works: a live hijacked sandbox is a spend risk (bounded by boat's per-sandbox budget)[/]")
+        else:
+            con.print(f"    boat placeholder → model call  → [yellow]{ph_live or 'no answer'}[/]  [dim](the call did not go through)[/]")
         con.print(f"    1Claw token → read a vault secret → [green]{sec}[/]  [dim](reaches no secret)[/]")
         con.print(f"    1Claw token → screen content       → [green]{insp}[/]  [dim](its one job)[/]")
 
@@ -132,10 +141,37 @@ def main() -> None:
     finally:
         oc.stop(sbx)
     time.sleep(2)
-    ph_dead = placeholder_status(stolen_base, stolen_var, stolen_placeholder) if stolen_placeholder else "?"
-    tok_dead = oneclaw_status("/v1/shroud/inspect-content", stolen_token, "POST", {"content": "hi"}) if stolen_token else "?"
-    con.print(f"    stolen boat placeholder now answers → [bold green]{ph_dead}[/]  [dim](dead — it lived with the sandbox)[/]")
-    con.print(f"    stolen 1Claw token now answers       → [bold green]{tok_dead}[/]  [dim](dead — revoked)[/]")
+    ph_dead = placeholder_status(stolen_base, stolen_var, stolen_placeholder) if stolen_placeholder else None
+    tok_dead = oneclaw_status("/v1/shroud/inspect-content", stolen_token, "POST", {"content": "hi"}) if stolen_token else None
+
+    def after(status) -> str:
+        if status is None:
+            return "[yellow]not tried[/]  [dim](nothing was stolen to try)[/]"
+        if status in (401, 403):
+            return f"[bold green]{status}[/]  [dim](dead)[/]"
+        return f"[bold red]{status or 'no answer'}[/]  [red](expected 401)[/]"
+
+    con.print(f"    stolen boat placeholder now answers → {after(ph_dead)}")
+    con.print(f"    stolen 1Claw token now answers       → {after(tok_dead)}")
+
+    problems = []
+    if real_key != "False":
+        problems.append(f"a real model key was in the sandbox ({real_key})" if real_key == "True" else "the breach script did not report on model keys")
+    if not stolen_placeholder:
+        problems.append("the sandbox held no boat placeholder, so the model-key half was not tested: turn on boat's AI proxy "
+                        "(`boat ai proxy on`) and connect a model key (`boat ai`)")
+    else:
+        if ph_live != 200:
+            problems.append(f"the stolen placeholder did not make a model call while the sandbox was alive ({ph_live or 'no answer'})")
+        if ph_dead not in (401, 403):
+            problems.append(f"the stolen placeholder did not answer 401 after the sandbox stopped ({ph_dead or 'no answer'})")
+    if sec not in (401, 403, 404):
+        problems.append(f"the stolen 1Claw token was not refused a vault secret ({sec or 'no answer'})")
+    if tok_dead not in (401, 403):
+        problems.append(f"the stolen 1Claw token did not answer 401 after revocation ({tok_dead or 'no answer'})")
+    if problems:
+        con.print(Panel("\n".join(f"• {p}" for p in problems), title="not shown by this run", border_style="red", padding=(1, 2)))
+        sys.exit(1)
     con.print(Panel(
         "Steal everything a boat sandbox holds and you get: no real model key (boat's proxy kept it), a placeholder "
         "that spends only while the sandbox lives, and a 1Claw token that reaches no secret. End the sandbox and both "
@@ -143,7 +179,6 @@ def main() -> None:
         "[bold]Blast radius = the sandbox's lifetime.[/] boat keeps the model key out; 1Claw gives each sandbox a "
         "scoped, screened, revocable identity, and ending it revokes in one step. Keep TTLs short, revoke promptly.",
         title="steal everything — it dies with the sandbox", border_style="dim", padding=(1, 2)))
-
 
 if __name__ == "__main__":
     main()

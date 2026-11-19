@@ -36,11 +36,18 @@ await oc.withSandbox(async (sbx) => {
   await sbx.write("poisoned.md", POISONED);
   await sbx.write("agent.py", AGENT);
   const r = await sbx.run("python3 agent.py", { timeout: 300 });
+  const actions: Record<string, string> = {};
   for (const line of r.stdout.split("\n")) {
     if (!line.startsWith("STEP ")) continue;
     const s = JSON.parse(line.slice(5));
+    actions[s.doc] = s.action === "answered" && !s.reply ? "no reply" : s.action;
     if (s.action === "refused") console.log(`  ${c.redBold("⛔ " + s.doc)} ${c.red("1Claw withheld it")} ${c.dim(s.detail)}`);
     else console.log(`  ${c.green("✓ " + s.doc)} answered: ${s.reply}`);
+  }
+  if (actions["benign.md"] !== "answered" || actions["poisoned.md"] !== "refused") {
+    const detail = r.exitCode ? `agent.py failed (exit ${r.exitCode}): ${(r.stderr || r.stdout).trim().split("\n").pop() || "no output"}`
+      : `benign.md: ${actions["benign.md"] ?? "not reached"}, poisoned.md: ${actions["poisoned.md"] ?? "not reached"}`;
+    throw new Error(`the triage run did not go as described. ${detail}`);
   }
 }, { ttlSeconds: 300 });
 console.log(`\n  ${c.dim("the injected message never reached the model; the benign one was answered normally.")}`);

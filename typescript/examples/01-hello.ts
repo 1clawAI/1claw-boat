@@ -22,6 +22,8 @@ reply = oc.chat("Reply with one short, cheerful sentence about sandboxed AI agen
 print("RESULT " + json.dumps({"provider_keys": provider_keys, "reply": reply}))
 `;
 
+const lastLine = (text: string) => text.trim().split("\n").pop() || "no output";
+
 async function statusFromOutside(token: string): Promise<number> {
   const r = await fetch(`${API}/v1/shroud/inspect-content`, {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: '{"content":"hello"}',
@@ -38,10 +40,12 @@ try {
   const r = await sbx.run("python3 hello_probe.py", { timeout: 300 });
   let result: { provider_keys?: string[]; reply?: string } = {};
   for (const line of r.stdout.split("\n")) if (line.startsWith("RESULT ")) result = JSON.parse(line.slice(7));
+  if (result.reply === undefined) throw new Error(`hello_probe.py failed in the sandbox (exit ${r.exitCode}): ${lastLine(r.stderr || r.stdout)}`);
+  if (!result.reply) throw new Error("the model call returned no text");
   const keys = result.provider_keys ?? [];
   console.log(`  ${c.green("✓")} provider keys in the sandbox: ${keys.length ? c.redBold(keys.join(", ")) : c.green("none")}`);
   console.log(`  ${c.green("✓")} only credential present: ${c.cyan("ONECLAW_TOKEN")} ${c.dim("(a scoped 1Claw agent token)")}`);
-  console.log(`  ${c.green("✓")} model reply via 1Claw Shroud: ${result.reply ?? "(none)"}`);
+  console.log(`  ${c.green("✓")} model reply via 1Claw Shroud: ${result.reply}`);
   console.log(`\n  ${c.bold("revocation")} ${c.dim("(the token is the identity)")}`);
   console.log(`  while employed, the token answers ${c.green(String(await statusFromOutside(sbx.oneclaw.token)))}`);
 } finally {
