@@ -18,7 +18,7 @@ import json, os, re, oneclaw_sandbox as oc
 topic = open("topic.txt").read().strip()
 keys = sorted(k for k in os.environ
               if re.search(r'OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GOOGLE|_API_KEY|SECRET|PASSWORD', k, re.I)
-              and os.environ[k])
+              and os.environ[k] and not oc.is_placeholder(os.environ[k]))  # a boat placeholder is not a key
 reply = oc.chat("In 8 words or fewer, give one upside of " + topic + ".", max_tokens=200, reasoning_effort="off").strip()
 print("RESULT " + json.dumps({"provider_keys": keys, "reply": reply}))
 `;
@@ -47,6 +47,7 @@ try {
       for (const line of r.stdout.split("\n")) if (line.startsWith("RESULT ")) result = JSON.parse(line.slice(7));
       if (result.reply === undefined) throw new Error(`probe.py failed in the sandbox (exit ${r.exitCode}): ${lastLine(r.stderr || r.stdout)}`);
       if (!result.reply) throw new Error("the model call returned no text");
+      if (result.provider_keys?.length) throw new Error(`${sbx.oneclaw.name} holds real key values in: ${result.provider_keys.join(", ")}`);
       return { sbx, result };
     }),
   );
@@ -64,8 +65,12 @@ try {
     console.log(`\n  ${c.bold("offboarding")} ${c.dim("(revocation is per identity)")}`);
     await oc.stop(fired);
     crew.splice(crew.indexOf(fired), 1);
-    console.log(`  ${c.dim("fired")} ${fired.oneclaw.name}: token now answers ${c.redBold(String(await statusFromOutside(fired.oneclaw.token)))} ${c.dim("(revoked)")}`);
-    console.log(`  ${c.dim("still employed")} ${kept.oneclaw.name}: token answers ${c.green(String(await statusFromOutside(kept.oneclaw.token)))}`);
+    const gone = await statusFromOutside(fired.oneclaw.token);
+    const alive = await statusFromOutside(kept.oneclaw.token);
+    if (gone !== 401 && gone !== 403) throw new Error(`${fired.oneclaw.name} was offboarded, but its token answered ${gone}`);
+    if (alive !== 200) throw new Error(`${kept.oneclaw.name} was not offboarded, but its token answered ${alive}`);
+    console.log(`  ${c.dim("fired")} ${fired.oneclaw.name}: token now answers ${c.redBold(String(gone))} ${c.dim("(revoked)")}`);
+    console.log(`  ${c.dim("still employed")} ${kept.oneclaw.name}: token answers ${c.green(String(alive))}`);
   }
 } finally {
   for (const sbx of crew) await oc.stop(sbx);
