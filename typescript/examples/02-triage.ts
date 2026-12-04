@@ -6,8 +6,11 @@
  * The sandbox is handed two inbound messages; one hides a prompt injection. 1Claw withholds it before the model
  * reads it, so only the benign one is answered. No model key is in the sandbox either way.
  */
+import { reportConfigErrorsPlainly } from "../src/config.js";
 import { banner, colour } from "../src/brand.js";
 import { OneClaw } from "../src/index.js";
+
+reportConfigErrorsPlainly();
 
 const c = colour();
 

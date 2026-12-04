@@ -6,9 +6,11 @@
  * Starts sandboxes in parallel, each its own identity with no model key; then offboards one: its token answers 401
  * while the rest answer 200. Two keeps it inside the boat free trial's 2-concurrent cap; raise it on a paid plan.
  */
-import { API } from "../src/config.js";
+import { API, reportConfigErrorsPlainly } from "../src/config.js";
 import { banner, colour } from "../src/brand.js";
 import { OneClaw, type Sandbox } from "../src/index.js";
+
+reportConfigErrorsPlainly();
 
 const c = colour();
 const TOPICS = ["sandboxed agents", "short-lived credentials"];
