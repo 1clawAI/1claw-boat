@@ -35,6 +35,7 @@ def test_find_and_load_dotenv(tmp_path, monkeypatch):
 
 def test_from_env_requires_boat_key(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # no .env here
+    monkeypatch.setattr(config, "CLI_CONFIG", tmp_path / "no-1claw-login.json")  # not this machine's 1Claw login
     for k in ("BOAT_API_KEY", "ONECLAW_API_KEY", "ONECLAW_PARENT_AGENT_ID", "ONECLAW_VAULT_ID", "ONECLAW_ENV_FILE"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(config.shutil, "which", lambda name: None)
@@ -43,6 +44,15 @@ def test_from_env_requires_boat_key(tmp_path, monkeypatch):
     monkeypatch.setattr(config.shutil, "which", lambda name: "/usr/bin/boat")  # signed in to boat: no boat key needed
     with pytest.raises(config.ConfigError, match="ONECLAW_API_KEY"):
         config.Settings.from_env()
+
+
+def test_cli_session_token_is_none_without_a_usable_login(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    monkeypatch.setattr(config, "CLI_CONFIG", path)
+    assert config.cli_session_token() is None  # no file
+    for stored in ('{"auth": null}', '{"auth": {"token": null}}', '{"auth": "x"}', '[]', 'not json', '{"auth": {"token": "a.b"}}'):
+        path.write_text(stored)
+        assert config.cli_session_token() is None, stored
 
 
 def test_from_env_needs_parent_and_vault(tmp_path, monkeypatch):
