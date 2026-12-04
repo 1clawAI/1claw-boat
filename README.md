@@ -1,20 +1,26 @@
 # 1claw-boat
 
-**Agent fleets on [boat.dev](https://boat.dev), with no keys in the sandboxes.** An open-source starter that adds
-[1Claw](https://1claw.co) to boat sandboxes.
+**Agent fleets on [boat.dev](https://boat.dev) that hold no keys, and a record of what each agent did.** An
+open-source starter that adds [1Claw](https://1claw.co) to boat sandboxes.
 
-boat already keeps your **model key** out of a sandbox: with `boat ai proxy on`, the sandbox gets a placeholder and
-boat swaps in the real key on its side. This starter adds what a model-key proxy does not cover:
+boat already keeps keys out of a sandbox. With `boat ai proxy on` the sandbox gets a placeholder for your model key,
+and with Custom APIs it gets one for any other API key; boat swaps in the real value on its side. If that is all you
+need, you do not need this starter.
 
-- **Every other secret stays out too.** A payments key, a database password, a token for some API: hand it to 1Claw
-  as a `Binding`. The sandbox calls `oc.call("payments", ...)`; 1Claw makes the request, adds the credential on its
-  side and redacts it from the reply. The secret is never in the sandbox, going out or coming back.
-- **One identity per sandbox.** Each sandbox is its own short-lived 1Claw agent, a child of a parent with strict
-  guardrails. It can read no vault secret unless you grant a path.
+This starter is for what comes after the key is out of the box:
+
+- **A key the API echoes back is redacted.** Some APIs return the credential they received, in a debug field or an
+  error. Through boat's proxy that reply reaches the sandbox with the real key in it. Through 1Claw it arrives as
+  `[redacted]`.
+- **A record of every call, per sandbox.** Each sandbox is its own short-lived 1Claw agent, and each call it makes
+  is one entry in a hash-chained audit log. boat reports request counts per credential per day.
 - **Untrusted input is screened.** Before the model reads a file, a task or a web page, the sandbox can ask 1Claw
-  whether it is trying to steer the agent, and withhold it.
-- **Revocation is per sandbox.** Stop one and its 1Claw token answers `401` and boat's placeholder stops working.
-  The rest of the fleet keeps running.
+  whether it is trying to steer the agent, and withhold it. boat has no equivalent.
+- **The same vault everywhere.** The keys and identities live in 1Claw, so they are the ones your agents use on
+  other platforms too ([e2b-1claw](https://github.com/1clawAI/e2b-1claw) is the same idea for E2B).
+
+It costs you speed: a call through 1Claw took about a second in our tests, against a quarter of a second through
+boat's proxy. [The comparison](#boats-proxy-or-1claw) has the measurements, and says when to use which.
 
 This is a community starter that works with boat; it is not a boat product.
 
@@ -116,6 +122,29 @@ OneClaw.from_env()
 | `src/boat_oneclaw/identity.py` | One 1Claw child agent per sandbox, its bindings, and revocation. |
 | `src/boat_oneclaw/inside/oneclaw_sandbox.py` | Runs inside the sandbox: the `oc` command, the local endpoint, and the same as a Python module. |
 | `src/boat_oneclaw/setup_cli.py`, `verify.py`, `demo.py` | `boat-1claw setup`, `verify` and `demo`. |
+
+## boat's proxy or 1Claw?
+
+Both keep an API key out of the sandbox, and you can use both in one sandbox: this starter leaves the model key with
+boat's proxy. We ran the same calls through each, from a boat sandbox, against an API that echoes back what it
+receives (November 2026):
+
+| | boat's proxy (Custom APIs) | 1Claw binding |
+|---|---|---|
+| The real key in the sandbox | no, a placeholder | no, nothing at all |
+| The API echoes the key in its reply | the sandbox receives the real key | the sandbox receives `[redacted]` |
+| Time per call | about 0.25 s | about 1.1 s |
+| Cut one sandbox off | `boat ai block`: refused within 0.3 s, and you can unblock | delete its agent: refused within about 3 s, for good |
+| What is recorded | requests per credential per day | one hash-chained entry per call, per sandbox (which binding, when; not the path) |
+| Screening of untrusted text | no | yes |
+| What a thief gets | the placeholder, which works from anywhere until blocked | the agent token, which works from anywhere until revoked |
+
+Use boat's proxy alone when the API is one you trust not to return the key, and a daily count is enough of a
+record. That is the faster and simpler setup. Put 1Claw in front of an API when you need to say afterwards which
+agent made which call, when the agent reads text you did not write, or when the same keys serve agents outside boat.
+
+Neither makes a stolen sandbox harmless. Its placeholder or token can be used from outside until you block or
+revoke it, so both depend on short lifetimes and on you noticing.
 
 ## What this does and does not protect
 
