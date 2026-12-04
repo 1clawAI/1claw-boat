@@ -22,6 +22,19 @@ const CLI_CONFIG = join(homedir(), ".config/1claw/config.json");
 
 export class ConfigError extends Error {}
 
+/** For scripts: a ConfigError is a setup step to tell the user, not a crash, so print its message without a stack. */
+export function reportConfigErrorsPlainly(): void {
+  const plain = (e: unknown) => {
+    if (e instanceof ConfigError) {
+      console.error(e.message);
+      process.exit(1);
+    }
+    throw e;
+  };
+  process.on("uncaughtException", plain);
+  process.on("unhandledRejection", plain);
+}
+
 /**
  * A value as written after `=`: quoted ('…' or "…") is taken as is; unquoted ends at an inline ` #` comment, so
  * uncommenting `# ONECLAW_BILLING=token   # note` from .env.example gives `token`, not `token   # note`.

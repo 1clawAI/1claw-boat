@@ -7,9 +7,11 @@
  *   - a model call from inside the sandbox goes through boat's AI proxy (which holds the provider key)
  *   - deleting the sandbox's 1Claw agent revokes that token: it answers 200 before, 401 after
  */
-import { API } from "../src/config.js";
+import { API, reportConfigErrorsPlainly } from "../src/config.js";
 import { banner, colour } from "../src/brand.js";
 import { OneClaw } from "../src/index.js";
+
+reportConfigErrorsPlainly();
 
 const c = colour();
 
