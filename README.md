@@ -32,7 +32,7 @@ have. There is no boat API key to create and no `.env` to fill in.
 ```bash
 boat ai proxy on                                # boat holds the model key from here on
 npx -y @1claw/cli@latest login                  # your 1Claw login (or set ONECLAW_API_KEY)
-pip install "git+https://github.com/forever8896/1claw-boat#subdirectory=python"   # the boat-1claw command
+pip install "git+https://github.com/1clawAI/1claw-boat#subdirectory=python"   # the boat-1claw command
 
 boat-1claw setup                                # once: a parent agent for your sandboxes; asks for no secret
 boat-1claw verify                               # live checks, in a real sandbox
